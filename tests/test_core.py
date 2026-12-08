@@ -38,6 +38,10 @@ def test_centered_difference_of_quadratic():
     assert core("differentiate", times=[0, .1, .2, .3], values=[0, .01, .04, .09])[1:3] == pytest.approx([.2, .4])
 
 
+def test_irregular_difference_matches_derivative_at_sample_time():
+    assert core('differentiate', times=[0, .1, .3], values=[0, .01, .09])[1] == pytest.approx(.2)
+
+
 @pytest.mark.parametrize("times,values", [([0, 0], [1, 1]), ([0, 1], [1]), ([1, 0], [1, 1]), ([0], [1])])
 def test_bad_sample_sequences_are_rejected(times, values):
     with pytest.raises(subprocess.CalledProcessError):
