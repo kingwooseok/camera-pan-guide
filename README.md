@@ -32,7 +32,7 @@ python scripts/make_certificate.py --ip 192.168.0.10 --out .runtime/certs
 python scripts/deploy.py --image camera-pan-guide:local --revision local --no-pull --runtime-dir .runtime
 ```
 
-휴대폰 Chrome에서 `http://PC주소:8080/setup/`를 열고 안내에 따라 인증서를 설치합니다. 촬영 주소는 `https://PC주소:8443/`입니다.
+휴대폰 Chrome에서 `http://PC주소:8080/setup/`를 열고 인증서를 다운로드합니다. 휴대폰 설정에서 **인증서 설치 → CA 인증서**를 선택해 `pan-guide-ca.crt`를 설치합니다. 갤럭시는 **보안 및 개인정보 보호 → 기타 보안 설정 → 기기 저장공간에서 설치**에서 찾을 수 있습니다. 촬영 주소는 `https://PC주소:8443/`입니다.
 
 처음 연결할 때 아래 명령으로 PC에서 접속 코드를 확인하고 화면에 입력합니다. 촬영 기록과 영상은 연결한 기기에서 조회할 수 있습니다.
 

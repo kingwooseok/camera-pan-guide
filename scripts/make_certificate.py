@@ -14,6 +14,30 @@ def save_key(key, path):
     path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
 
 
+def write_setup(ip, public, root):
+    """Android 설정에서 설치할 인증서와 접속 순서를 함께 제공한다."""
+    (public / 'pan-guide-ca.cer').write_bytes(root.public_bytes(serialization.Encoding.DER))
+    (public / 'pan-guide-ca.crt').write_bytes(root.public_bytes(serialization.Encoding.PEM))
+    (public / 'index.html').write_text(f'''<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pan Guide 접속</title><style>
+body{{font-family:system-ui,sans-serif;max-width:580px;margin:24px auto;padding:24px;line-height:1.75;color:#222}}
+h1{{font-size:27px;margin:8px 0}}h2{{font-size:19px;margin:30px 0 8px}}p{{margin:8px 0}}
+a{{color:#222}}.button{{display:inline-block;padding:11px 18px;background:#222;color:white;border-radius:8px;text-decoration:none;margin:8px 0}}
+.path{{padding:14px;background:#f2f2f2;border-radius:8px}}small{{color:#555}}code{{overflow-wrap:anywhere}}
+</style><main><small>안드로이드 · Chrome</small><h1>휴대폰 촬영 준비</h1>
+<h2>1. 인증서 저장</h2><a class="button" href="pan-guide-ca.crt" download>인증서 다운로드</a>
+<p><code>pan-guide-ca.crt</code>를 휴대폰에 저장합니다.</p>
+<h2>2. 설정에서 CA 인증서 설치</h2>
+<p class="path">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → 기기 저장공간에서 설치 → <b>CA 인증서</b></p>
+<p>메뉴를 찾기 어려우면 설정 검색창에 <b>인증서 설치</b>를 입력합니다. 잠금 해제 후 Download 폴더의 <code>pan-guide-ca.crt</code>를 선택합니다.</p>
+<p>다운로드 목록이나 ‘내 파일’에서 파일을 바로 열었을 때 설치가 막히면 위 설정 메뉴에서 선택합니다.</p>
+<details><summary>파일이 선택되지 않을 때</summary><p><a href="pan-guide-ca.cer" download>CER 형식 다운로드</a> 후 같은 CA 인증서 메뉴에서 선택합니다. 파일 이름이 회색이면 ‘내부 저장공간 → Download’에서 찾아 선택합니다.</p></details>
+<h2>3. 촬영 화면 열기</h2><a class="button" href="https://{ip}:8443/">Pan Guide 열기</a>
+<p>PC에 표시된 접속 코드를 입력하고 카메라 준비 → 회전 센서 보정 → 촬영 시작 순서로 진행합니다.</p>
+<p><small>접속 주소: https://{ip}:8443/</small></p></main></html>''', encoding='utf-8')
+
+
 def create(ip, out):
     out.mkdir(parents=True, exist_ok=True)
     public = out / 'public'; public.mkdir(exist_ok=True)
@@ -43,8 +67,7 @@ def create(ip, out):
                    .sign(root_key, hashes.SHA256()))
     save_key(key, out / 'server.key')
     (out / 'server.crt').write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
-    (public / 'pan-guide-ca.cer').write_bytes(root.public_bytes(serialization.Encoding.DER))
-    (public / 'index.html').write_text(f'''<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pan Guide 접속</title><style>body{{font-family:sans-serif;max-width:560px;margin:50px auto;padding:24px;line-height:1.8;color:#222}}a{{color:#222}}li{{margin:18px 0}}</style><h1>휴대폰 촬영 준비</h1><ol><li><a href="pan-guide-ca.cer" download>접속용 인증서 다운로드</a></li><li>휴대폰 설정에서 <b>CA 인증서 설치</b>를 검색하고 다운로드한 pan-guide-ca.cer 파일을 선택합니다.</li><li><a href="https://{ip}:8443/">Pan Guide 열기</a></li></ol><p>카메라 준비 → 회전 센서 보정 → 촬영 시작</p><p>주소: https://{ip}:8443/</p></html>''', encoding='utf-8')
+    write_setup(ip, public, root)
     print(f'Phone setup: http://{ip}:8080/setup/')
     print(f'Capture: https://{ip}:8443/')
 
