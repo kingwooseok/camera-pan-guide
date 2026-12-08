@@ -91,8 +91,13 @@ inline json analyze_series(const std::vector<double>& t, const std::vector<doubl
     result["coverage_percent"] = std::min(100.0, result["observed_duration"].get<double>() / duration * 100);
     result["gap_count"] = blocks.size() - 1;
     result["points"] = points; result["windows"] = windows; result["target_speed"] = target;
-    auto direct = metrics(t, difference, target); direct["method"] = "difference";
-    auto smooth = metrics(t, fitted, target); smooth["method"] = "least_squares";
+    // 방법 비교는 두 계산이 모두 가능한 같은 시각 구간으로 맞춘다.
+    auto common_difference = difference, common_fitted = fitted;
+    for (size_t i = 0; i < N; ++i)
+        if (!std::isfinite(difference[i]) || !std::isfinite(fitted[i]))
+            common_difference[i] = common_fitted[i] = missing;
+    auto direct = metrics(t, common_difference, target); direct["method"] = "difference";
+    auto smooth = metrics(t, common_fitted, target); smooth["method"] = "least_squares";
     result["methods"] = json::array({direct, smooth});
     return result;
 }
