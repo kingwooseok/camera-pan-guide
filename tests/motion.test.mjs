@@ -85,3 +85,20 @@ test('유효한 녹화 길이와 표본 수가 된 뒤에 자동 종료한다', 
   }
   assert.equal(pan.update(.9, 100).reached, true);
 });
+test('콜백이 늦게 실행돼도 이벤트 시각으로 회전각을 계산한다', () => {
+  const recording = {start: 1000};
+  const pan = new motion.PanProgress(90);
+  const beforeStart = motion.sampleTimestamp(995, 1020);
+  assert.equal(motion.canCollect(recording, beforeStart), false);
+  const first = motion.sampleTimestamp(1000, 1040, beforeStart);
+  const second = motion.sampleTimestamp(1100, 1200, first);
+  pan.update((first - recording.start) / 1000, 20);
+  assert.equal(pan.update((second - recording.start) / 1000, 40).angle, 3);
+});
+test('중복되거나 역순이거나 너무 늦게 도착한 센서 이벤트는 버린다', () => {
+  assert.equal(motion.sampleTimestamp(1000, 1050, 1000), null);
+  assert.equal(motion.sampleTimestamp(990, 1050, 1000), null);
+  assert.equal(motion.sampleTimestamp(1000, 2200), null);
+  assert.equal(motion.sampleTimestamp(1100, 1050), null);
+  assert.equal(motion.sampleTimestamp(undefined, 1050), null);
+});
