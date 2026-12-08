@@ -1,4 +1,7 @@
-FROM python:3.12-slim-bookworm AS toolchain
+FROM python:3.12-slim-bookworm AS media
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
+FROM media AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends g++ make cmake libeigen3-dev nlohmann-json3-dev nodejs && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements*.txt ./
@@ -10,7 +13,7 @@ RUN cmake -S . -B /build && cmake --build /build -j 2
 ENV PAN_CORE=/build/pan_core
 CMD ["python", "-m", "pytest", "-q"]
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM media AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PAN_CORE=/usr/local/bin/pan_core DATA_DIR=/data
 WORKDIR /app
 COPY requirements.txt .
