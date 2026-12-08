@@ -197,7 +197,9 @@ function chart(points, duration, key, targetValue, title, id) {
 
 function seek(t) {const video=$('result-video');video.currentTime=Math.max(0,t+currentRecord.media_offset);video.play().catch(()=>{});}
 async function resultPage(id) {
-  const r=await api(`/api/captures/${encodeURIComponent(id)}`);currentRecord=r;
+  const r=await api(`/api/captures/${encodeURIComponent(id)}`);
+  if(location.hash!==`#/capture/${id}`)return;
+  currentRecord=r;
   const a=r.analysis;
   $('result-page').innerHTML=`<div class="page-title"><div><p class="eyebrow">TAKE RESULT</p><h1>${esc(r.title)}</h1><p class="subtle">${r.target_angle}° / ${r.target_duration}초 · ${r.direction==='right'?'오른쪽':'왼쪽'} · 안내음 ${r.audio?'ON':'OFF'} · ${esc(new Date(r.created).toLocaleString('ko-KR'))}</p></div><div class="result-heading-actions"><a href="#/" class="button primary">다시 촬영</a><a href="#/records" class="text-link">촬영 기록으로</a></div></div>
     <div class="metrics">${[['속도 오차 MAE',a.mae,'°/s'],['적정 속도 시간',a.in_band_percent,'%'],['누적 회전각',a.angle,'°'],['센서 관측 비율',a.coverage_percent,'%']].map(([name,value,unit])=>`<div class="metric-card"><span>${name}</span><strong>${fmt(value)}<small> ${unit}</small></strong></div>`).join('')}</div>
@@ -215,14 +217,17 @@ async function resultPage(id) {
     const t=Math.max(0,Math.min(r.duration,$('result-video').currentTime-r.media_offset)),x=42+t/r.duration*582;
     $('result-page').querySelectorAll('.playhead').forEach(el=>{el.setAttribute('x1',x);el.setAttribute('x2',x);});
   };
-  $('request-advice').onclick=async()=>{
-    $('request-advice').disabled=true;$('request-advice').textContent='조언을 정리하고 있습니다';
+  const adviceButton=$('request-advice'),adviceContent=$('advice-content');
+  const ownsAdvicePanel=()=>adviceContent.isConnected && currentRecord?.id===r.id && location.hash===`#/capture/${r.id}`;
+  adviceButton.onclick=async()=>{
+    adviceButton.disabled=true;adviceButton.textContent='조언을 정리하고 있습니다';
     try {
       const advice=await api(`/api/captures/${r.id}/advice`,{method:'POST'});
-      $('advice-content').innerHTML=`<span class="badge">${advice.source==='llm'?'AI 촬영 조언':'기록 기반 조언'}</span>`+advice.items.map(item=>`<p><button data-time="${item.start}">${fmt(item.start)}–${fmt(item.end)}초</button> · ${esc(item.text)}</p>`).join('');
-      $('advice-content').querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
-    }catch(error){message(error.message);}
-    finally{$('request-advice').disabled=false;$('request-advice').textContent='조언 다시 받기';}
+      if(!ownsAdvicePanel())return;
+      adviceContent.innerHTML=`<span class="badge">${advice.source==='llm'?'AI 촬영 조언':'기록 기반 조언'}</span>`+advice.items.map(item=>`<p><button data-time="${item.start}">${fmt(item.start)}–${fmt(item.end)}초</button> · ${esc(item.text)}</p>`).join('');
+      adviceContent.querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
+    }catch(error){if(ownsAdvicePanel())message(error.message);}
+    finally{adviceButton.disabled=false;adviceButton.textContent='조언 다시 받기';}
   };
 }
 
