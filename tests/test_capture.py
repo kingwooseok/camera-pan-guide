@@ -91,6 +91,15 @@ def test_acceleration_tracks_a_gradually_faster_turn():
     assert result['points'][50]['acceleration'] == pytest.approx(2, abs=1e-7)
 
 
+def test_method_comparison_uses_the_same_observed_time():
+    payload = capture()
+    payload['samples'] = [s for i, s in enumerate(payload['samples']) if i % 10 == 0]
+    payload['samples'][0]['alpha'] = 100
+    direct, fitted = analyze(payload)['methods']
+    assert direct['observed_duration'] == pytest.approx(fitted['observed_duration'])
+    assert direct['mae'] == pytest.approx(fitted['mae'])
+
+
 def test_capture_survives_new_application_and_retry_is_idempotent(tmp_path):
     payload = capture()
     with authorized_app(tmp_path) as client:
