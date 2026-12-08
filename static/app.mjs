@@ -1,4 +1,4 @@
-import {projectRate, calibration, CueState} from './motion.mjs';
+import {projectRate, calibration, CueState, canCollect, canStart} from './motion.mjs';
 
 const $ = id => document.getElementById(id);
 const labels = {slow:'조금 더 빠르게',steady:'적정 속도',fast:'조금 더 천천히',reverse:'회전 방향 확인'};
@@ -30,7 +30,7 @@ window.addEventListener('devicemotion', event => {
   const average=recent.reduce((sum,row)=>sum+row.speed,0)/recent.length;
   $('live-speed').textContent=fmt(average);
   $('meter-fill').style.width=`${Math.min(100,Math.max(0,average/(recording?.targetSpeed ?? target())*50))}%`;
-  if (recording && recording.start!==null && now>=recording.start) {
+  if (canCollect(recording, now)) {
     const t=(now-recording.start)/1000;
     recording.samples.push({t,alpha:r.alpha,beta:r.beta,gamma:r.gamma});
     const cue=recording.cue.update(average,t);
@@ -55,12 +55,12 @@ function playCue(kind) {
   source.buffer=buffers[kind]; source.connect(audioContext.destination); source.start();
 }
 $('prepare').onclick=async () => {
-  if (busy) return;
+  if (busy || pending) return;
   busy=true; $('prepare').disabled=true; message('');
   try {
     if (!window.isSecureContext) throw new Error('휴대폰에서는 HTTPS 접속 주소를 열어 주세요.');
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Android Chrome에서 열어 주세요.');
-    const permission = typeof DeviceMotionEvent?.requestPermission==='function' ? DeviceMotionEvent.requestPermission() : Promise.resolve('granted');
+    const permission = typeof window.DeviceMotionEvent?.requestPermission==='function' ? window.DeviceMotionEvent.requestPermission() : Promise.resolve('granted');
     const audioReady=prepareAudio();
     if (await permission!=='granted') throw new Error('촬영을 위해 동작 센서 권한을 허용해 주세요.');
     stream?.getTracks().forEach(track=>track.stop());
@@ -76,7 +76,7 @@ $('prepare').onclick=async () => {
 };
 
 $('calibrate').onclick=async () => {
-  if (busy) return;
+  if (busy || pending) return;
   busy=true; $('calibrate').disabled=true; $('record').disabled=true; $('prepare').disabled=true;
   config=null; message(''); $('calibration-overlay').hidden=false;
   try {
@@ -97,11 +97,12 @@ $('calibrate').onclick=async () => {
 };
 
 function lockSettings(locked) {
+  locked = locked || Boolean(pending);
   for (const id of ['title','angle','duration','direction','audio-enabled','prepare','calibrate']) $(id).disabled=locked;
-  $('record').hidden=locked; $('stop').hidden=!locked;
+  $('record').hidden=Boolean(recording); $('record').disabled=locked || !config; $('stop').hidden=!recording;
 }
 $('record').onclick=async () => {
-  if (busy || !config || !stream) return;
+  if (!canStart({busy,ready:config && stream,pending,recording})) return;
   const angle=Number($('angle').value), duration=Number($('duration').value);
   if (!(angle>=10 && angle<=360 && duration>=2 && duration<=30)) {message('각도는 10–360°, 시간은 2–30초로 입력해 주세요.');return;}
   if (!motionRows.length || performance.now()-motionRows.at(-1).at>500) {message('동작 센서가 멈췄습니다. 센서 권한을 확인하고 다시 보정해 주세요.');return;}

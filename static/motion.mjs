@@ -19,11 +19,19 @@ export class CueState {
   constructor(target) { this.target = target; this.state = 'steady'; this.lastPlayed = -Infinity; }
   update(speed, time) {
     const ratio = speed / this.target;
-    if (ratio < .8) this.state = 'slow';
+    if (speed < -.5) this.state = 'reverse';
+    else if (ratio < .8) this.state = 'slow';
     else if (ratio > 1.2) this.state = 'fast';
-    else if (ratio >= .85 && ratio <= 1.15) this.state = 'steady';
-    const play = this.state !== 'steady' && time - this.lastPlayed >= .8;
+    else if ((this.state === 'fast' && ratio <= 1.15) || (this.state === 'slow' && ratio >= .85) || this.state === 'reverse') this.state = 'steady';
+    const play = ['slow','fast'].includes(this.state) && time - this.lastPlayed >= .8;
     if (play) this.lastPlayed = time;
     return {state:this.state, play};
   }
+}
+
+export function canCollect(recording, now) {
+  return Boolean(recording && recording.start !== null && recording.stopped == null && now >= recording.start);
+}
+export function canStart({busy, ready, pending, recording}) {
+  return Boolean(ready && !busy && !pending && !recording);
 }

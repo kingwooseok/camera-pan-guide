@@ -33,7 +33,10 @@ inline std::vector<double> differentiate(const std::vector<double>& t, const std
     for (size_t i = 0; i < t.size(); ++i) {
         const size_t left = i ? i - 1 : 0;
         const size_t right = i + 1 < t.size() ? i + 1 : i;
-        result[i] = (f[right] - f[left]) / (t[right] - t[left]);
+        if (i && i + 1 < t.size()) {
+            const double h0 = t[i] - t[left], h1 = t[right] - t[i];
+            result[i] = (h1 * (f[i] - f[left]) / h0 + h0 * (f[right] - f[i]) / h1) / (h0 + h1);
+        } else result[i] = (f[right] - f[left]) / (t[right] - t[left]);
     }
     return result;
 }
