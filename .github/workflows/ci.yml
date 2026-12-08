@@ -1,0 +1,96 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pan-guide-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Numerical, API and browser tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build test environment
+        run: docker build --target test -t pan-tests .
+      - name: Run Python and C++ tests
+        run: |
+          mkdir -p artifacts
+          docker run --rm -v "$PWD/artifacts:/app/artifacts" pan-tests python -m pytest -q --junitxml=artifacts/tests.xml
+      - name: Run browser logic tests
+        run: docker run --rm pan-tests node --test tests/motion.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: artifacts/
+
+  publish:
+    name: Publish Docker image
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build application image
+        run: docker build --target runtime --build-arg APP_REVISION=${{ github.sha }} -t ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }} .
+      - name: Sign in and publish
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }}
+
+  deploy:
+    name: Deploy to PC
+    needs: [test, publish]
+    if: github.ref == 'refs/heads/main' && github.repository == 'kingwooseok/camera-pan-guide'
+    runs-on: [self-hosted, Windows, X64, camera-pan-guide]
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: powershell
+    env:
+      PYTHONUTF8: '1'
+      PAN_RUNTIME_DIR: C:\Users\wooseok\Desktop\오픈소스sw\tmp\camera-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Connect Docker
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          "$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin;$env:PATH"
+          $env:REGISTRY_TOKEN | docker login ghcr.io -u kingwooseok --password-stdin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Deploy and check saved records
+        env:
+          FACTCHAT_API_KEY: ${{ secrets.FACTCHAT_API_KEY }}
+          FACTCHAT_MODEL: ${{ vars.FACTCHAT_MODEL }}
+        run: python scripts/deploy.py --image ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }} --revision ${{ github.sha }}
+      - name: Write deployment summary
+        if: always()
+        run: |
+          if (Test-Path artifacts/deploy-summary.md) { Get-Content artifacts/deploy-summary.md -Encoding utf8 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deployment-check
+          path: artifacts/

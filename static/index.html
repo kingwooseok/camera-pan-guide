@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#181818"><title>Pan Guide · 촬영 속도 가이드</title>
+  <link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script>
+</head>
+<body>
+<header class="topbar"><a class="brand" href="#/">◉ <span>PAN GUIDE</span></a><nav aria-label="주 메뉴"><a href="#/" id="nav-shoot" class="active">촬영</a><a href="#/records" id="nav-records">촬영 기록</a></nav></header>
+<main>
+<div id="message" role="status" class="notice" hidden></div>
+<section id="shoot-page">
+  <div class="page-title"><div><p class="eyebrow">CAMERA PAN GUIDE</p><h1>일정한 속도로, 부드럽게.</h1><p class="subtle">회전 속도를 소리로 안내받고 촬영한 구간을 다시 살펴보세요.</p></div><span id="ready-badge" class="badge">촬영 준비</span></div>
+  <div class="shoot-grid">
+    <div class="preview-column">
+      <div class="viewfinder">
+        <video id="preview" autoplay muted playsinline></video>
+        <div class="grid-lines" aria-hidden="true"></div>
+        <div id="preview-empty" class="preview-empty"><span class="camera-symbol">◉</span><strong>휴대폰 카메라를 준비해 주세요</strong><span>가로로 들고 오른쪽 또는 왼쪽으로 팬 촬영합니다.</span></div>
+        <span id="record-indicator" class="record-indicator" hidden>● REC <span id="elapsed">0.0</span></span>
+        <div id="calibration-overlay" class="calibration-overlay" hidden><strong id="calibration-title"></strong><span id="calibration-help"></span></div>
+      </div>
+      <div class="speed-strip"><div><span>현재 속도</span><strong><span id="live-speed">—</span><small> °/s</small></strong></div><div class="state-box"><span id="live-state">준비 중</span><div class="meter"><i id="meter-fill"></i></div></div><div class="align-right"><span>목표 속도</span><strong><span id="target-speed">15</span><small> °/s</small></strong></div></div>
+      <p class="hint">낮은음은 조금 더 빠르게, 높은음은 조금 더 천천히. 적정 속도에서는 소리가 멈춥니다.</p>
+    </div>
+    <aside class="settings card">
+      <div class="card-heading"><h2>촬영 설정</h2><span class="subtle small">01 / 준비</span></div>
+      <label>기록 이름<input id="title" maxlength="60" value="팬 촬영" autocomplete="off"></label>
+      <div class="field-pair"><label>목표 각도 <span class="unit">°</span><input id="angle" type="number" min="10" max="360" value="90"></label><label>촬영 시간 <span class="unit">초</span><input id="duration" type="number" min="2" max="30" value="6"></label></div>
+      <label>회전 방향<select id="direction"><option value="right">오른쪽 →</option><option value="left">← 왼쪽</option></select></label>
+      <label class="switch-row"><span>소리로 속도 안내</span><input id="audio-enabled" type="checkbox" checked></label>
+      <div class="divider"></div>
+      <button id="prepare" class="button secondary wide">카메라 준비</button>
+      <button id="calibrate" class="button secondary wide" disabled>회전 센서 보정</button>
+      <button id="record" class="button primary wide" disabled>촬영 시작</button>
+      <button id="stop" class="button danger wide" hidden>촬영 마치기</button>
+      <button id="retry" class="button primary wide" hidden>저장 다시 시도</button>
+      <button id="discard" class="button secondary wide" hidden>이 촬영 지우고 다시 찍기</button>
+      <p class="small subtle" id="prepare-help">카메라 준비 → 센서 보정 → 촬영 시작</p>
+    </aside>
+  </div>
+</section>
+<section id="records-page" hidden>
+  <div class="page-title"><div><p class="eyebrow">YOUR TAKES</p><h1>촬영 기록</h1><p class="subtle">같은 목표로 촬영한 두 기록을 선택해 비교하세요.</p></div><a class="button primary" href="#/">새 촬영</a></div>
+  <div id="compare-panel" hidden></div><div id="record-list"></div>
+</section>
+<section id="result-page" hidden></section>
+</main>
+<footer><span>Pan Guide</span><span>기록하며 다듬는 촬영의 속도</span></footer>
+</body></html>
