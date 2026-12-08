@@ -6,6 +6,7 @@ import re
 import shutil
 import tempfile
 import threading
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -30,6 +31,7 @@ def create_app(data_dir=None):
     save_lock = threading.Lock()
     advice_lock = threading.Lock()
     advice_cache = {}
+    advice_pending = {}
 
     @app.middleware('http')
     async def protect_recordings(request: Request, call_next):
@@ -160,11 +162,28 @@ def create_app(data_dir=None):
     def advice(capture_id: UUID):
         record = get_capture(capture_id)
         with advice_lock:
-            if str(capture_id) not in advice_cache:
-                result = AdviceService(store).generate(record)
-                if result['source'] == 'llm': advice_cache[str(capture_id)] = result
-                return result
-            return advice_cache[str(capture_id)]
+            if capture_id in advice_cache:
+                return advice_cache[capture_id]
+            pending = advice_pending.get(capture_id)
+            start_request = pending is None
+            if start_request:
+                pending = advice_pending[capture_id] = Future()
+        # 같은 촬영의 동시 요청만 진행 중인 결과를 기다린다.
+        if not start_request:
+            return pending.result()
+        try:
+            result = AdviceService(store).generate(record)
+            if result['source'] == 'llm':
+                with advice_lock:
+                    advice_cache[capture_id] = result
+            pending.set_result(result)
+            return result
+        except BaseException as error:
+            pending.set_exception(error)
+            raise
+        finally:
+            with advice_lock:
+                del advice_pending[capture_id]
 
     @app.get('/api/metrics')
     def metrics():
