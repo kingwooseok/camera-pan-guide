@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from app.analysis import analyze, run_core
 from app.models import Capture
 from app.store import Store
+from app.advice import AdviceService
 
 
 def create_app(data_dir=None):
@@ -23,6 +24,8 @@ def create_app(data_dir=None):
     store = Store(data_dir or os.environ.get('DATA_DIR', 'data'))
     app.state.store = store
     save_lock = threading.Lock()
+    advice_lock = threading.Lock()
+    advice_cache = {}
 
     @app.get('/health')
     def health():
@@ -111,6 +114,20 @@ def create_app(data_dir=None):
             if not path.exists():
                 run_core('wav', path=str(path), frequency=260 if kind == 'slow' else 660, duration=.16)
         return FileResponse(path, media_type='audio/wav')
+
+    @app.post('/api/captures/{capture_id}/advice')
+    def advice(capture_id: UUID):
+        record = get_capture(capture_id)
+        with advice_lock:
+            if str(capture_id) not in advice_cache:
+                result = AdviceService(store).generate(record)
+                if result['source'] == 'llm': advice_cache[str(capture_id)] = result
+                return result
+            return advice_cache[str(capture_id)]
+
+    @app.get('/api/metrics')
+    def metrics():
+        return store.counters()
 
     if Path('static').is_dir():
         app.mount('/', StaticFiles(directory='static', html=True), name='static')
