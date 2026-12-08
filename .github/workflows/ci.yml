@@ -63,32 +63,25 @@ jobs:
       packages: read
     defaults:
       run:
-        shell: powershell
+        shell: cmd
     env:
       PYTHONUTF8: '1'
+      PAN_PYTHON: ${{ vars.PAN_PYTHON || 'python' }}
       PAN_RUNTIME_DIR: C:\Users\wooseok\Desktop\오픈소스sw\tmp\camera-runtime
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Connect Docker
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          "$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          $env:PATH = "$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin;$env:PATH"
-          $env:REGISTRY_TOKEN | docker login ghcr.io -u kingwooseok --password-stdin
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: '"%PAN_PYTHON%" scripts/runner.py login'
       - name: Deploy and check saved records
         env:
           FACTCHAT_API_KEY: ${{ secrets.FACTCHAT_API_KEY }}
           FACTCHAT_MODEL: ${{ vars.FACTCHAT_MODEL }}
-        run: python scripts/deploy.py --image ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }} --revision ${{ github.sha }}
+        run: '"%PAN_PYTHON%" scripts/deploy.py --image ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }} --revision ${{ github.sha }}'
       - name: Write deployment summary
         if: always()
-        run: |
-          if (Test-Path artifacts/deploy-summary.md) { Get-Content artifacts/deploy-summary.md -Encoding utf8 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+        run: '"%PAN_PYTHON%" scripts/runner.py summary'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
