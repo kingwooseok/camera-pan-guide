@@ -21,7 +21,7 @@ def test_constant_speed_integrates_to_90_degrees():
     times = [i / 10 for i in range(61)]
     result = core("integrate", times=times, values=[15] * len(times))
     assert result[0] == 0
-    assert result[-1] == pytest.approx(91)  # 배포 차단 확인용 기대값
+    assert result[-1] == pytest.approx(90)
 
 
 def test_irregular_intervals_use_actual_timestamps():
