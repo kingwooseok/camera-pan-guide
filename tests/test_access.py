@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from threading import Barrier
-import time
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -72,3 +72,19 @@ def test_two_app_instances_accept_identical_upload_once(tmp_path, monkeypatch):
         assert sorted(r.status_code for r in results) == [200, 201]
         assert len(clients[0].get('/api/captures').json()) == 1
         assert clients[0].get('/api/captures/' + payload['id'] + '/video').status_code == 200
+
+
+@pytest.mark.parametrize('code', ['가나다라마바사아', '１２３４５６７８'])
+def test_non_ascii_access_code_returns_guidance(tmp_path, code):
+    prepare(tmp_path)
+    with TestClient(create_app(tmp_path), headers={'X-Pan-Request': '1'},
+                    raise_server_exceptions=False) as client:
+        assert client.post('/api/access', json={'code': code}).status_code == 401
+
+
+def test_malformed_origin_is_rejected(tmp_path):
+    prepare(tmp_path)
+    with TestClient(create_app(tmp_path), headers=HEADERS,
+                    raise_server_exceptions=False) as client:
+        response = client.post('/api/access', json={'code': SECRET[:8]}, headers={'Origin': 'http://['})
+        assert response.status_code == 403
