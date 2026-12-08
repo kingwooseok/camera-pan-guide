@@ -65,6 +65,32 @@ def test_exact_tolerance_boundary_is_steady_after_line_fit():
     assert all(s['state'] == 'steady' for s in result['segments'])
 
 
+def test_difference_and_least_squares_agree_for_constant_rotation():
+    result = analyze(capture())
+    assert all(p['difference'] == pytest.approx(15) for p in result['points'])
+    assert [m['method'] for m in result['methods']] == ['difference', 'least_squares']
+    assert all(m['mae'] == pytest.approx(0, abs=1e-8) for m in result['methods'])
+
+
+def test_sparse_samples_keep_missing_fit_endpoints_and_valid_interior():
+    payload = capture()
+    payload['samples'] = [s for i, s in enumerate(payload['samples']) if i % 10 == 0]
+    result = analyze(payload)
+    assert result['angle'] == pytest.approx(30)
+    assert result['points'][0]['fit'] is None
+    assert result['points'][0]['acceleration'] is None
+    assert result['points'][5]['acceleration'] == pytest.approx(0, abs=1e-8)
+
+
+def test_acceleration_tracks_a_gradually_faster_turn():
+    payload = capture()
+    for sample in payload['samples']:
+        sample['alpha'] = 3 + 2 * sample['t']
+    result = analyze(payload)
+    assert result['angle'] == pytest.approx(10)
+    assert result['points'][50]['acceleration'] == pytest.approx(2, abs=1e-7)
+
+
 def test_capture_survives_new_application_and_retry_is_idempotent(tmp_path):
     payload = capture()
     with authorized_app(tmp_path) as client:
