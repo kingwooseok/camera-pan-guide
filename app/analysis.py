@@ -35,7 +35,8 @@ def segments(points, target):
         if b['break_before'] or a['fit'] is None or b['fit'] is None:
             continue
         speed = (a['fit'] + b['fit']) / 2
-        state = 'reverse' if speed < -.5 else 'slow' if speed < target * .8 else 'fast' if speed > target * 1.2 else 'steady'
+        tolerance = 1e-8 * max(1, target)
+        state = 'reverse' if speed < -.5 else 'slow' if speed < target * .8 - tolerance else 'fast' if speed > target * 1.2 + tolerance else 'steady'
         dt = b['t'] - a['t']
         if result and result[-1]['state'] == state and abs(result[-1]['end'] - a['t']) < 1e-6:
             item = result[-1]

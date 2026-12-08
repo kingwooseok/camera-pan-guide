@@ -15,7 +15,7 @@ URL = 'http://127.0.0.1:8080'
 
 
 def docker(*args, check=True):
-    result = subprocess.run(['docker', *args], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    result = subprocess.run(['docker', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300 if args[0]=='pull' else 90)
     if check and result.returncode:
         raise RuntimeError(result.stderr[-1600:])
     return result.stdout.strip()
@@ -28,6 +28,18 @@ def get_json(path, base=URL):
 
 def alive(name):
     return docker('inspect', '-f', '{{.State.Running}}', name, check=False) == 'true'
+
+
+def wait_ready(name, revision, attempts=45, run=subprocess.run, pause=time.sleep):
+    probe = "import urllib.request,json; h=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)); assert h['revision']==" + repr(revision)
+    for attempt in range(attempts):
+        try:
+            checked = run(['docker','exec',name,'python','-c',probe], capture_output=True, timeout=5)
+            if checked.returncode == 0: return
+        except subprocess.TimeoutExpired:
+            pass
+        if attempt + 1 < attempts: pause(1)
+    raise RuntimeError('새 컨테이너 상태 검사 실패')
 
 
 def nginx_config(name, tls):
@@ -89,10 +101,12 @@ def summarize(monitor, result, before_ids, after_ids, revision, note):
     out = Path('artifacts'); out.mkdir(exist_ok=True)
     (out / 'requests.jsonl').write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in monitor.rows), encoding='utf-8')
     passed = sum(r['ok'] for r in monitor.rows)
+    try: final_revision = get_json('/health')['revision']
+    except Exception: final_revision = '응답 없음'
     lines = ['# Camera Pan Guide 배포 검증', '', f'**결과: {result}** · 주소: {URL}', '',
              f'요청 {len(monitor.rows)}회 / 성공 {passed}회 / 실패 {len(monitor.rows)-passed}회',
              f'저장 기록: 배포 전 {len(before_ids)}개 → 배포 후 {len(after_ids)}개 · 기존 기록 유지: {before_ids <= after_ids}',
-             f'실행 버전: `{revision}`', '', '| 단계 | 성공/전체 | 대표 요청 | UTC 시작 | HTTP | 응답 버전 |',
+             f'배포 대상: `{revision}` · 최종 실행 버전: `{final_revision}`', '', '| 단계 | 성공/전체 | 대표 요청 | UTC 시작 | HTTP | 응답 버전 |',
              '|---|---:|---:|---|---:|---|']
     for stage, label in [('before','배포 전'),('during','배포 중'),('after','배포 후')]:
         rows = [r for r in monitor.rows if r['stage'] == stage]
@@ -101,9 +115,11 @@ def summarize(monitor, result, before_ids, after_ids, revision, note):
     if monitor.rows:
         starts=[datetime.fromisoformat(r['start']).timestamp() for r in monitor.rows]
         gap=max((b-a for a,b in zip(starts,starts[1:])),default=0)
+        after_rows = [r for r in monitor.rows if r['stage'] == 'after']
+        after_seconds = (datetime.fromisoformat(after_rows[-1]['end']) - datetime.fromisoformat(after_rows[0]['start'])).total_seconds() if after_rows else 0
         lines += ['', f'측정 구간: {monitor.rows[0]["start"]} ~ {monitor.rows[-1]["end"]}',
                   f'요청 번호 연속: {all(r["id"]==i+1 for i,r in enumerate(monitor.rows))} · 최대 요청 시작 간격: {gap:.3f}초',
-                  '각 요청에서 `/health`와 촬영 목록 API를 조회했습니다. 배포 후 30초간 관측했습니다.']
+                  f'각 요청에서 `/health`와 촬영 목록 API를 조회했습니다. 배포 후 실제 관측 범위: {after_seconds:.2f}초.']
     lines += ['', note]
     (out / 'deploy-summary.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
@@ -118,7 +134,7 @@ def deploy(image, revision, runtime, pull=True):
     candidate = PREFIX + ('-green' if active == PREFIX + '-blue' else '-blue')
     before_ids, after_ids = set(), set()
     monitor = Monitor()
-    result, note, switched = 'FAILED', '', False
+    result, note, mutated = 'FAILED', '', False
     proxy = PREFIX + '-proxy'
     config_path = proxy_dir / 'default.conf'
     previous_config = config_path.read_text(encoding='utf-8') if config_path.exists() else None
@@ -126,23 +142,21 @@ def deploy(image, revision, runtime, pull=True):
         if active:
             health = get_json('/health')
             if health['status'] != 'ok': raise RuntimeError('기존 서비스 상태 검사 실패')
+            if health['revision'] != old['revision'] or health.get('slot', active) != active:
+                raise RuntimeError('실행 중인 버전과 배포 상태 기록이 일치하지 않습니다. 현재 서비스를 유지합니다.')
             before_ids = {r['id'] for r in get_json('/api/captures')}
             monitor.sample(); monitor.stage = 'during'; monitor.thread.start()
+        mutated = True
         if pull: docker('pull', image)
         docker('network', 'inspect', '-f', '{{.Name}}', PREFIX, check=False) or docker('network', 'create', PREFIX)
         docker('volume', 'create', PREFIX + '-data')
         docker('rm', '-f', candidate, check=False)
         args = ['run', '-d', '--name', candidate, '--network', PREFIX, '--restart', 'unless-stopped',
                 '--mount', f'type=volume,source={PREFIX}-data,target=/data',
-                '-e', 'FACTCHAT_API_KEY', '-e', 'FACTCHAT_MODEL', '-e', 'FACTCHAT_BASE_URL', image]
+                '-e', 'FACTCHAT_API_KEY', '-e', 'FACTCHAT_MODEL', '-e', 'FACTCHAT_BASE_URL', '-e', 'PAN_SLOT=' + candidate, image]
         docker(*args)
         # 실제 FastAPI 프로세스와 DB 조회가 준비될 때까지 기다린다.
-        probe = "import urllib.request,json; h=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health')); assert h['revision']==" + repr(revision)
-        for attempt in range(45):
-            checked = subprocess.run(['docker','exec',candidate,'python','-c',probe],capture_output=True)
-            if checked.returncode == 0: break
-            if attempt == 44: raise RuntimeError('새 컨테이너 상태 검사 실패')
-            time.sleep(1)
+        wait_ready(candidate, revision)
         # 컨테이너 교체와 무관하게 볼륨의 기존 파일이 유지되는지 검사한다.
         marker = "from pathlib import Path; p=Path('/data/.deployment-marker'); p.touch(exist_ok=True); print(p.stat().st_ino)"
         if active:
@@ -159,7 +173,6 @@ def deploy(image, revision, runtime, pull=True):
                     '-p','8080:80','-p','8443:443','--mount',f'type=bind,source={proxy_dir},target=/etc/nginx/conf.d,readonly',
                     '--mount',f'type=bind,source={certs},target=/certs,readonly','nginx:1.28-alpine']
             docker(*args)
-        switched = True
         for attempt in range(15):
             try:
                 if get_json('/health')['revision'] == revision: break
@@ -168,19 +181,22 @@ def deploy(image, revision, runtime, pull=True):
             time.sleep(1)
         after_ids = {r['id'] for r in get_json('/api/captures')}
         if not before_ids <= after_ids: raise RuntimeError('기존 촬영 기록이 누락됨')
+        temp_state = state_path.with_suffix('.tmp')
+        temp_state.write_text(json.dumps({'name':candidate,'image':image,'revision':revision}), encoding='utf-8')
+        temp_state.replace(state_path)
         monitor.stage = 'after'
         if not monitor.thread.is_alive(): monitor.thread.start()
         time.sleep(30)
         monitor.finish()
         if any(not row['ok'] for row in monitor.rows): raise RuntimeError('연속 응답 검사 실패')
-        state_path.write_text(json.dumps({'name':candidate,'image':image,'revision':revision}), encoding='utf-8')
         result = 'SUCCESS'
         note = '배포 전·중·후 관측한 모든 요청이 성공했습니다.' if active else '첫 배포를 완료하고 서비스 응답을 검사했습니다.'
     except Exception as error:
         note = str(error)
-        if active and previous_config is not None:
+        if mutated and active and previous_config is not None:
             config_path.write_text(previous_config, encoding='utf-8')
-            if alive(proxy):
+            try:
+                if not alive(proxy): docker('start', proxy)
                 docker('exec', proxy, 'nginx', '-t')
                 docker('exec', proxy, 'nginx', '-s', 'reload')
                 for attempt in range(10):
@@ -189,7 +205,13 @@ def deploy(image, revision, runtime, pull=True):
                     except Exception: pass
                     if attempt == 9: raise RuntimeError('이전 버전 복구 상태 검사 실패')
                     time.sleep(1)
-            note += '\n이전 컨테이너로 복구했습니다.'
+                note += '\n이전 컨테이너 복구 후 상태와 버전을 확인했습니다.'
+                temp_state = state_path.with_suffix('.tmp')
+                temp_state.write_text(json.dumps(old), encoding='utf-8')
+                temp_state.replace(state_path)
+            except Exception:
+                note += '\n이전 버전 복구 검사에 실패했습니다.'
+                raise
         raise
     finally:
         monitor.finish()

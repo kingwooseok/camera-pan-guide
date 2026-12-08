@@ -31,7 +31,9 @@ def create_app(data_dir=None):
     def health():
         with store.connect() as conn:
             conn.execute('SELECT COUNT(*) FROM captures').fetchone()
-        return {'status': 'ok', 'revision': os.environ.get('APP_REVISION', 'local'), 'storage': 'ok'}
+        result = {'status': 'ok', 'revision': os.environ.get('APP_REVISION', 'local'), 'storage': 'ok'}
+        if os.environ.get('PAN_SLOT'): result['slot'] = os.environ['PAN_SLOT']
+        return result
 
     @app.get('/api/captures')
     def list_captures():
