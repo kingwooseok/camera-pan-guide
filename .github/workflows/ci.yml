@@ -45,13 +45,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build application image
-        run: docker build --target runtime --build-arg APP_REVISION=${{ github.sha }} -t ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }} .
+        run: docker build --target runtime --build-arg APP_REVISION=${{ github.sha }} -t ghcr.io/kingwooseok/camera-pan-guide-service:${{ github.sha }} .
       - name: Sign in and publish
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }}
+          docker push ghcr.io/kingwooseok/camera-pan-guide-service:${{ github.sha }}
 
   deploy:
     name: Deploy to PC
@@ -78,7 +78,7 @@ jobs:
         env:
           FACTCHAT_API_KEY: ${{ secrets.FACTCHAT_API_KEY }}
           FACTCHAT_MODEL: ${{ vars.FACTCHAT_MODEL }}
-        run: '"%PAN_PYTHON%" scripts/deploy.py --image ghcr.io/kingwooseok/camera-pan-guide:${{ github.sha }} --revision ${{ github.sha }}'
+        run: '"%PAN_PYTHON%" scripts/deploy.py --image ghcr.io/kingwooseok/camera-pan-guide-service:${{ github.sha }} --revision ${{ github.sha }}'
       - name: Write deployment summary
         if: always()
         run: '"%PAN_PYTHON%" scripts/runner.py summary'
