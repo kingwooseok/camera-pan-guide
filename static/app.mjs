@@ -106,6 +106,7 @@ $('record').onclick=async () => {
   const angle=Number($('angle').value), duration=Number($('duration').value);
   if (!(angle>=10 && angle<=360 && duration>=2 && duration<=30)) {message('각도는 10–360°, 시간은 2–30초로 입력해 주세요.');return;}
   if (!motionRows.length || performance.now()-motionRows.at(-1).at>500) {message('동작 센서가 멈췄습니다. 센서 권한을 확인하고 다시 보정해 주세요.');return;}
+  busy=true; $('record').disabled=true;
   try {
     await audioContext?.resume();
     const mime=['video/webm;codecs=vp8','video/webm','video/mp4'].find(v=>MediaRecorder.isTypeSupported(v));
@@ -115,21 +116,23 @@ $('record').onclick=async () => {
       direction:$('direction').value,audio:$('audio-enabled').checked,calibration:config,samples:[],
       targetSpeed:angle/duration,cue:new CueState(angle/duration),start:null,called:performance.now()};
     recent=[]; message(''); lockSettings(true); $('record-indicator').hidden=false;
+    const activeRecorder=recorder, activeCapture=recording;
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
-    recorder.onstart=()=>{recording.start=performance.now(); stopTimer=setTimeout(stopRecording,duration*1000);};
+    recorder.onstart=()=>{activeCapture.start=performance.now(); stopTimer=setTimeout(stopRecording,duration*1000);};
     recorder.onerror=()=>{message('녹화가 중단되었습니다. 다시 촬영해 주세요.');stopRecording();};
     recorder.onstop=()=>{
-      const r=recording; recording=null;
+      const r=activeCapture; if (recording===activeCapture) recording=null;
       if (!r || r.start===null) return;
-      pending={blob:new Blob(chunks,{type:recorder.mimeType}),metadata:{
+      pending={blob:new Blob(chunks,{type:activeRecorder.mimeType}),metadata:{
         id:r.id,title:r.title,target_angle:r.target_angle,target_duration:r.target_duration,direction:r.direction,audio:r.audio,
         calibration:r.calibration,samples:r.samples,duration:(r.stopped-r.start)/1000,
-        media_offset:(r.start-r.called)/1000,mime_type:recorder.mimeType,
+        media_offset:(r.start-r.called)/1000,mime_type:activeRecorder.mimeType,
       }};
       savePending();
     };
     recorder.start(250);
   } catch(error) {recording=null;lockSettings(false);$('record-indicator').hidden=true;message(error.message);}
+  finally {busy=false; if(!recording)$('record').disabled=Boolean(pending) || !config;}
 };
 function stopRecording() {
   if (!recording || !recorder || recorder.state==='inactive') return;
@@ -141,15 +144,21 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden && recordin
 
 async function savePending() {
   if (!pending) return;
-  busy=true; $('retry').hidden=true; $('prepare-help').textContent='촬영을 저장하고 분석하고 있습니다.';
+  busy=true; $('retry').hidden=true; $('discard').hidden=true; $('prepare-help').textContent='촬영을 저장하고 분석하고 있습니다.';
   const form=new FormData();form.append('metadata',JSON.stringify(pending.metadata));form.append('video',pending.blob,'capture');
   try {
     const record=await api('/api/captures',{method:'POST',body:form});
     pending=null; location.hash=`/capture/${record.id}`;
-  } catch(error) {message(error.message);$('retry').hidden=false;}
+  } catch(error) {message(error.message);$('retry').hidden=false;$('discard').hidden=false;}
   finally {busy=false;lockSettings(false);$('stop').disabled=false;$('prepare-help').textContent=pending?'현재 화면에서 저장을 다시 시도할 수 있습니다.':'다음 촬영을 시작할 수 있습니다.';}
 }
 $('retry').onclick=savePending;
+$('discard').onclick=()=>{
+  if(busy || !pending || !window.confirm('아직 저장되지 않은 촬영을 지울까요?'))return;
+  pending=null;$('retry').hidden=true;$('discard').hidden=true;lockSettings(false);message('');
+  $('prepare-help').textContent='다시 촬영할 수 있습니다.';
+};
+window.addEventListener('beforeunload',e=>{if(recording || pending){e.preventDefault();e.returnValue='';}});
 
 async function recordsPage() {
   const items=await api('/api/captures');
