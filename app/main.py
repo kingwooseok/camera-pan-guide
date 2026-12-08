@@ -11,22 +11,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.datastructures import UploadFile
 
 from app.analysis import analyze, run_core
 from app.models import Capture
 from app.store import Store
 from app.advice import AdviceService
 from app.access import Access, same_origin
+from app.corrections import CorrectionQueueFull, Corrections
 
 
 def create_app(data_dir=None):
     app = FastAPI(title='Camera Pan Guide')
     store = Store(data_dir or os.environ.get('DATA_DIR', 'data'))
     app.state.store = store
+    corrections = Corrections(store.root)
     access = Access(store.root)
     save_lock = threading.Lock()
     advice_lock = threading.Lock()
@@ -85,22 +89,57 @@ def create_app(data_dir=None):
         return record
 
     @app.get('/api/captures/{capture_id}/video')
-    def get_video(capture_id: UUID):
+    def get_video(capture_id: UUID, download: bool = False):
         record = get_capture(capture_id)
         return FileResponse(store.root / 'captures' / str(capture_id) / record['video_file'],
-                            media_type=record['mime_type'].split(';')[0])
+                            media_type=record['mime_type'].split(';')[0],
+                            filename=f"원본-{str(capture_id)[:8]}.{record['video_file'].rsplit('.', 1)[-1]}" if download else None)
 
-    @app.post('/api/captures')
-    def save_capture(metadata: str = Form(...), video: UploadFile = File(...)):
-        if len(metadata) > 3_000_000:
-            raise HTTPException(413, '센서 기록이 너무 큽니다.')
+    @app.post('/api/captures/{capture_id}/correction')
+    def start_correction(capture_id: UUID):
+        record = get_capture(capture_id)
+        try:
+            state = corrections.start(record)
+        except CorrectionQueueFull:
+            raise HTTPException(503, '영상 보정 작업이 밀려 있습니다. 잠시 후 다시 시도해 주세요.')
+        return JSONResponse(state, status_code=200 if state['state'] == 'ready' else 202)
+
+    @app.get('/api/captures/{capture_id}/correction')
+    def correction_status(capture_id: UUID):
+        get_capture(capture_id)
+        return corrections.status(capture_id)
+
+    @app.get('/api/captures/{capture_id}/corrected-video')
+    def get_corrected_video(capture_id: UUID, play: bool = False):
+        get_capture(capture_id)
+        if corrections.status(capture_id)['state'] != 'ready':
+            raise HTTPException(409, '보정 영상이 아직 준비되지 않았습니다.')
+        return FileResponse(corrections.folder(capture_id) / 'corrected.mp4', media_type='video/mp4',
+                            filename=None if play else f'보정-{str(capture_id)[:8]}.mp4')
+
+    @app.post('/api/captures', openapi_extra={'requestBody': {'required': True, 'content': {
+        'multipart/form-data': {'schema': {'type': 'object', 'required': ['metadata', 'video'],
+            'properties': {'metadata': {'type': 'string'}, 'video': {'type': 'string', 'format': 'binary'}}}},
+    }}})
+    async def upload_capture(request: Request):
+        # 120초 원본 센서 기록은 기본 multipart 필드 한도인 1 MiB를 넘을 수 있다.
+        async with request.form(max_files=1, max_fields=1, max_part_size=5_000_000) as form:
+            metadata, video = form.get('metadata'), form.get('video')
+            if not isinstance(metadata, str) or not isinstance(video, UploadFile):
+                raise HTTPException(422, '촬영 설정과 영상 파일을 함께 보내 주세요.')
+            return await run_in_threadpool(save_capture, metadata, video)
+
+    def save_capture(metadata: str, video: UploadFile):
         try:
             record = Capture.model_validate_json(metadata)
         except ValidationError:
             raise HTTPException(422, '촬영 설정과 센서 기록을 확인해 주세요. 보정 후 다시 촬영할 수 있습니다.')
         capture_id = str(record.id)
         payload = record.model_dump(mode='json')
-        canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        # 이전 브라우저가 이미 저장한 업로드를 재시도할 때도 같은 해시를 사용한다.
+        canonical_payload = {k: v for k, v in payload.items()
+                             if k not in {'orientation', 'completion_reason'} or k in record.model_fields_set}
+        canonical = json.dumps(canonical_payload, sort_keys=True, ensure_ascii=False).encode()
         digest = hashlib.sha256(canonical)
         folder = Path(tempfile.mkdtemp(prefix='upload-', dir=store.root))
         destination = store.root / 'captures' / capture_id

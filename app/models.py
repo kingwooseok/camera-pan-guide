@@ -12,7 +12,7 @@ class StrictModel(BaseModel):
 
 
 class Sample(StrictModel):
-    t: Annotated[Finite, Field(ge=0, le=35)]
+    t: Annotated[Finite, Field(ge=0, le=120)]
     alpha: Annotated[Finite, Field(ge=-2000, le=2000)]
     beta: Annotated[Finite, Field(ge=-2000, le=2000)]
     gamma: Annotated[Finite, Field(ge=-2000, le=2000)]
@@ -38,11 +38,14 @@ class Capture(StrictModel):
     target_duration: Annotated[Finite, Field(ge=2, le=30)]
     direction: Literal['right', 'left']
     audio: bool
-    duration: Annotated[Finite, Field(ge=.5, le=35)]
+    duration: Annotated[Finite, Field(ge=.5, le=120)]
     media_offset: Annotated[Finite, Field(ge=-1, le=1)] = 0
     mime_type: str = Field(max_length=100)
     calibration: Calibration
-    samples: list[Sample] = Field(min_length=10, max_length=10000)
+    samples: list[Sample] = Field(min_length=10, max_length=30000)
+    orientation: Literal['portrait', 'landscape'] = 'landscape'
+    completion_reason: Literal['target_reached', 'manual', 'time_limit', 'sensor_lost',
+                               'orientation_changed', 'hidden', 'error'] = 'manual'
 
     @model_validator(mode='after')
     def validate_record(self):
