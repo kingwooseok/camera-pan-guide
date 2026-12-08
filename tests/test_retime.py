@@ -67,3 +67,17 @@ def test_mp4_frames_duration_orientation_and_interpolation(tmp_path, shape):
     # Verify substantial luma changes between interpolated frames (not encoder noise).
     differences = [sum(abs(x-y) for x,y in zip(a,b))/len(a) for a,b in zip(frames,frames[1:])]
     assert sum(d>.35 for d in differences) > 16
+
+
+def test_encoded_image_reaches_marker_at_its_angle_fraction(tmp_path):
+    # The scene changes at 1 of 4 source seconds, when 2/3 of the pan is complete.
+    # In the 3 s output it must therefore still be black at 1.5 s, white at 2.5 s.
+    source, dest = tmp_path/'marker.webm', tmp_path/'marker.mp4'
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:size=96x64:rate=20:duration=4',
+                    '-vf',"drawbox=color=white:t=fill:enable='gte(t,1)'",'-c:v','libvpx',
+                    str(source)],check=True)
+    render_corrected(record([(0,0),(1,60),(4,90)],duration=3), source, dest)
+    for t, white in [(1.5,False),(2.5,True)]:
+        pixel = subprocess.check_output(['ffmpeg','-v','error','-ss',str(t),'-i',str(dest),
+                                         '-frames:v','1','-vf','scale=1:1','-pix_fmt','gray','-f','rawvideo','pipe:1'])
+        assert (pixel[0] > 128) == white

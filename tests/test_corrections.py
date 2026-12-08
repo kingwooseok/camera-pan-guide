@@ -99,6 +99,33 @@ def test_correction_routes_require_access(tmp_path):
             assert client.request(method, base + route, headers={'X-Pan-Request': '1'}).status_code == 401
 
 
+def test_retries_interrupted_correction_after_restart(tmp_path, monkeypatch):
+    def render(record, source, destination):
+        destination.write_bytes(b'new file')
+        return {'mode': 'duration', 'reached_target': False, 'fps': 30}
+
+    monkeypatch.setattr('app.retime.render_corrected', render)
+    take = capture()
+    base = f"/api/captures/{take['id']}"
+    url = base + '/correction'
+    with authorized_app(tmp_path) as client:
+        assert upload(client, take).status_code == 201
+
+    # 중단된 작업은 상태 파일과 미완성 파일만 남기고 잠금은 풀린다.
+    directory = tmp_path / 'captures' / take['id']
+    (directory / 'correction.json').write_text('{"state":"processing"}', encoding='utf-8')
+    work = directory / '.correction-work'
+    work.mkdir()
+    (work / 'stranded.mp4').write_bytes(b'incomplete')
+
+    with authorized_app(tmp_path) as restarted:
+        assert restarted.get(url).json()['state'] == 'failed'
+        assert restarted.post(url).status_code == 202
+        ready = wait_for_state(restarted, url, 'ready')
+        assert restarted.get(ready['download_url']).content == b'new file'
+        assert not work.exists()
+
+
 def test_capture_preserves_portrait_and_recording_longer_than_target(tmp_path):
     take = capture()
     take.update(duration=120, orientation='portrait', completion_reason='target_reached')
@@ -114,3 +141,13 @@ def test_capture_preserves_portrait_and_recording_longer_than_target(tmp_path):
         assert record['analysis']['angle'] == pytest.approx(30)
         take['duration'] = 120.01
         assert upload(client, take).status_code == 422
+
+
+def test_capture_accepts_long_sensor_form_above_one_megabyte(tmp_path):
+    take = capture()
+    take['duration'] = 120
+    take['samples'] = [{'t': 120*i/29999, 'alpha': .25, 'beta': .01, 'gamma': .02} for i in range(30000)]
+    with authorized_app(tmp_path) as client:
+        response = upload(client, take)
+        assert response.status_code == 201
+        assert len(response.json()['samples']) == 30000
