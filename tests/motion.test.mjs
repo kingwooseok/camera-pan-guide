@@ -46,3 +46,42 @@ test('허용 범위 경계에서 안내음이 반복되지 않고 재생 간격�
   assert.deepEqual(cue.update(11,.5), {state:'slow',play:false});
   assert.deepEqual(cue.update(11,1), {state:'slow',play:true});
 });
+test('목표 시간과 관계없이 4초 또는 9초에 목표 각도에서 촬영을 끝낸다', () => {
+  for (const seconds of [4, 9]) {
+    const pan = new motion.PanProgress(90);
+    for (let step = 0; step < seconds * 10; step++) {
+      assert.equal(pan.update(step / 10, 90 / seconds).reached, false);
+    }
+    assert.equal(pan.update(seconds, 90 / seconds).reached, true);
+    assert.ok(Math.abs(pan.angle - 90) < 1e-8);
+  }
+});
+test('실제 센서 간격으로 적분하며 역회전은 각도를 줄인다', () => {
+  const pan = new motion.PanProgress(10);
+  pan.update(0, 20);
+  assert.equal(pan.update(.1, 40).angle, 3);
+  assert.ok(Math.abs(pan.update(.3, -20).angle - 5) < 1e-8);
+  assert.ok(Math.abs(pan.update(.5, -20).angle - 1) < 1e-8);
+  assert.equal(pan.update(.7, -100).reached, false);
+  assert.ok(pan.angle < 0);
+});
+test('센서 공백과 유효하지 않은 표본을 목표 각도에 합산하지 않는다', () => {
+  const pan = new motion.PanProgress(20);
+  pan.update(0, 40);
+  assert.equal(pan.update(.1, 40).angle, 4);
+  assert.equal(pan.update(.4, 40).angle, 4);
+  assert.equal(pan.update(.2, 400).angle, 4);
+  assert.equal(pan.update(.45, null).angle, 4);
+  assert.ok(Math.abs(pan.update(.5, 40).angle - 8) < 1e-8);
+});
+test('유효한 녹화 길이와 표본 수가 된 뒤에 자동 종료한다', () => {
+  const pan = new motion.PanProgress(10);
+  for (let step = 0; step < 5; step++) {
+    assert.equal(pan.update(step * .1, 100).reached, false);
+  }
+  assert.equal(pan.update(.5, 100).reached, false);
+  for (let step = 6; step < 9; step++) {
+    assert.equal(pan.update(step * .1, 100).reached, false);
+  }
+  assert.equal(pan.update(.9, 100).reached, true);
+});
