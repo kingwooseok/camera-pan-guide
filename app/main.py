@@ -1,6 +1,8 @@
 import hashlib
+import hmac
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -8,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -17,15 +19,49 @@ from app.analysis import analyze, run_core
 from app.models import Capture
 from app.store import Store
 from app.advice import AdviceService
+from app.access import Access, same_origin
 
 
 def create_app(data_dir=None):
     app = FastAPI(title='Camera Pan Guide')
     store = Store(data_dir or os.environ.get('DATA_DIR', 'data'))
     app.state.store = store
+    access = Access(store.root)
     save_lock = threading.Lock()
     advice_lock = threading.Lock()
     advice_cache = {}
+
+    @app.middleware('http')
+    async def protect_recordings(request: Request, call_next):
+        path = request.url.path
+        if path.startswith('/api/'):
+            if request.method not in ('GET', 'HEAD', 'OPTIONS') and not same_origin(request):
+                return JSONResponse({'detail': '촬영 화면에서 다시 요청해 주세요.'}, status_code=403)
+            if path != '/api/access' and not path.startswith('/api/cues/') and not access.allowed(request):
+                return JSONResponse({'detail': '접속 코드를 입력해 주세요.'}, status_code=401)
+        response = await call_next(request)
+        if path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/api/access')
+    def access_status(request: Request):
+        return {'authenticated': access.allowed(request)}
+
+    @app.post('/api/access')
+    async def pair_device(request: Request):
+        try:
+            body = await request.json()
+            code = str(body.get('code', '')).strip().upper()
+        except (ValueError, AttributeError):
+            raise HTTPException(422, '접속 코드 8자리를 입력해 주세요.')
+        if not re.fullmatch('[0-9A-F]{8}', code) or not hmac.compare_digest(code, access.code):
+            raise HTTPException(401, '접속 코드가 맞지 않습니다.')
+        response = JSONResponse({'authenticated': True})
+        response.set_cookie('pan_session', access.session(), max_age=7*86400, httponly=True,
+                            secure=request.headers.get('X-Forwarded-Proto', request.url.scheme) == 'https',
+                            samesite='strict')
+        return response
 
     @app.get('/health')
     def health():
@@ -81,25 +117,28 @@ def create_app(data_dir=None):
             valid = header.startswith(b'\x1a\x45\xdf\xa3') if ext == 'webm' else header[4:8] == b'ftyp'
             if size < 32 or not valid:
                 raise HTTPException(422, '영상 파일을 읽을 수 없습니다. 다시 촬영해 주세요.')
-            with save_lock:
-                old, previous_digest = store.get(capture_id)
+            payload['analysis'] = analyze(record)
+            payload['created'] = datetime.now(timezone.utc).isoformat()
+            payload['revision'] = os.environ.get('APP_REVISION', 'local')
+            payload['video_file'] = filename
+            serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+            (folder / 'capture.json').write_text(serialized, encoding='utf-8')
+            # 배포 중 두 프로세스가 같은 ID를 받더라도 DB 쓰기 잠금으로 순서를 정한다.
+            with store.connect() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute('SELECT record,digest FROM captures WHERE id=?', (capture_id,)).fetchone()
+                old, previous_digest = (json.loads(row['record']), row['digest']) if row else (None, None)
                 if old:
                     if previous_digest != digest.hexdigest():
                         raise HTTPException(409, '같은 촬영 ID에 다른 기록이 있습니다.')
                     return JSONResponse(old, status_code=200)
-                payload['analysis'] = analyze(record)
-                payload['created'] = datetime.now(timezone.utc).isoformat()
-                payload['revision'] = os.environ.get('APP_REVISION', 'local')
-                payload['video_file'] = filename
-                serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
-                (folder / 'capture.json').write_text(serialized, encoding='utf-8')
                 if destination.exists():
                     raise HTTPException(409, '같은 ID의 촬영 파일이 있습니다.')
                 folder.rename(destination)
                 try:
-                    with store.connect() as conn:
-                        conn.execute('INSERT INTO captures VALUES (?,?,?,?)',
-                                     (capture_id, payload['created'], digest.hexdigest(), serialized))
+                    conn.execute('INSERT INTO captures VALUES (?,?,?,?)',
+                                 (capture_id, payload['created'], digest.hexdigest(), serialized))
+                    conn.commit()
                 except Exception:
                     shutil.rmtree(destination)
                     raise

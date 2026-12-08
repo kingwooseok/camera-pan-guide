@@ -8,10 +8,11 @@ import subprocess
 import threading
 import time
 from datetime import datetime, timezone
-from urllib.request import urlopen
+from urllib.request import urlopen, Request
 
 PREFIX = 'camera-pan-guide'
 URL = 'http://127.0.0.1:8080'
+ACCESS_TOKEN = ''
 
 
 def docker(*args, check=True):
@@ -22,8 +23,14 @@ def docker(*args, check=True):
 
 
 def get_json(path, base=URL):
-    with urlopen(base + path, timeout=4) as response:
+    request = Request(base + path, headers={'X-Pan-Access': ACCESS_TOKEN})
+    with urlopen(request, timeout=4) as response:
         return json.load(response)
+
+
+def access_token(name):
+    probe = "from pathlib import Path; p=Path('/data/.access-key'); print(p.read_text().strip() if p.exists() else '')"
+    return docker('exec', name, 'python', '-c', probe)
 
 
 def alive(name):
@@ -125,6 +132,7 @@ def summarize(monitor, result, before_ids, after_ids, revision, note):
 
 
 def deploy(image, revision, runtime, pull=True):
+    global ACCESS_TOKEN
     runtime.mkdir(parents=True, exist_ok=True)
     proxy_dir = runtime / 'proxy'; proxy_dir.mkdir(exist_ok=True)
     certs = runtime / 'certs'; certs.mkdir(exist_ok=True)
@@ -144,6 +152,7 @@ def deploy(image, revision, runtime, pull=True):
             if health['status'] != 'ok': raise RuntimeError('기존 서비스 상태 검사 실패')
             if health['revision'] != old['revision'] or health.get('slot', active) != active:
                 raise RuntimeError('실행 중인 버전과 배포 상태 기록이 일치하지 않습니다. 현재 서비스를 유지합니다.')
+            ACCESS_TOKEN = access_token(active)
             before_ids = {r['id'] for r in get_json('/api/captures')}
             monitor.sample(); monitor.stage = 'during'; monitor.thread.start()
         mutated = True
@@ -157,6 +166,7 @@ def deploy(image, revision, runtime, pull=True):
         docker(*args)
         # 실제 FastAPI 프로세스와 DB 조회가 준비될 때까지 기다린다.
         wait_ready(candidate, revision)
+        ACCESS_TOKEN = access_token(candidate)
         # 컨테이너 교체와 무관하게 볼륨의 기존 파일이 유지되는지 검사한다.
         marker = "from pathlib import Path; p=Path('/data/.deployment-marker'); p.touch(exist_ok=True); print(p.stat().st_ino)"
         if active:

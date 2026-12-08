@@ -10,11 +10,21 @@ let audioContext, buffers={}, currentRecord, busy=false;
 
 function message(text) { $('message').textContent=text; $('message').hidden=!text; }
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const response = await fetch(path, {...options, headers:{'X-Pan-Request':'1',...options?.headers}});
   const data = await response.json();
+  if (response.status===401) $('access-dialog').showModal();
   if (!response.ok) throw new Error(typeof data.detail==='string' ? data.detail : '요청을 처리하지 못했습니다. 다시 시도해 주세요.');
   return data;
 }
+$('access-form').onsubmit=async event=>{
+  event.preventDefault(); $('access-submit').disabled=true;
+  try {
+    await api('/api/access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('access-code').value})});
+    $('access-code').value='';$('access-error').textContent='';$('access-dialog').close();route();
+  } catch(error) {$('access-error').textContent=error.message;}
+  finally {$('access-submit').disabled=false;}
+};
+$('access-dialog').addEventListener('cancel',event=>event.preventDefault());
 function target() { return Number($('angle').value) / Number($('duration').value); }
 for (const id of ['angle','duration']) $(id).addEventListener('input', () => $('target-speed').textContent=fmt(target()));
 
@@ -61,12 +71,13 @@ $('prepare').onclick=async () => {
     if (!window.isSecureContext) throw new Error('휴대폰에서는 HTTPS 접속 주소를 열어 주세요.');
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Android Chrome에서 열어 주세요.');
     const permission = typeof window.DeviceMotionEvent?.requestPermission==='function' ? window.DeviceMotionEvent.requestPermission() : Promise.resolve('granted');
-    const audioReady=prepareAudio();
+    const audioReady=prepareAudio().then(()=>null,error=>error);
     if (await permission!=='granted') throw new Error('촬영을 위해 동작 센서 권한을 허용해 주세요.');
     stream?.getTracks().forEach(track=>track.stop());
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
     $('preview').srcObject=stream; await $('preview').play();
-    await audioReady;
+    const audioError=await audioReady;
+    if(audioError)throw audioError;
     $('preview-empty').hidden=true; $('calibrate').disabled=false;
     $('prepare').textContent='카메라 다시 준비';
     $('prepare-help').textContent='휴대폰을 가로로 잡고 회전 센서를 보정해 주세요.';
@@ -177,11 +188,11 @@ async function recordsPage() {
 
 function chart(points, duration, key, targetValue, title, id) {
   const W=640,H=180,L=42,R=16,T=15,B=26;
-  const values=points.flatMap(p=>key==='fit'?[p.speed,p.fit]:[p[key]]).filter(Number.isFinite);
+  const values=points.flatMap(p=>key==='fit'?[p.difference??p.speed,p.fit]:[p[key]]).filter(Number.isFinite);
   const low=Math.min(0,...values), high=Math.max(targetValue*1.35,1,...values), span=high-low || 1;
   const x=t=>L+t/duration*(W-L-R), y=v=>T+(high-v)/span*(H-T-B);
-  const path=k=>points.map((p,i)=>p[k]===null?'':`${i===0 || p.break_before || points[i-1][k]===null?'M':'L'}${x(p.t).toFixed(2)},${y(p[k]).toFixed(2)}`).join(' ');
-  return `<div class="card chart-card"><h2>${title}</h2><div class="chart-legend">${key==='fit'?'<span class="raw">센서 속도</span><span>최소제곱 0.5초</span>':'<span>누적 회전각</span>'}<span class="target">목표</span></div><svg id="${id}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${title} 그래프. 선택한 시각부터 영상 재생"><line x1="${L}" x2="${W-R}" y1="${y(targetValue)}" y2="${y(targetValue)}" stroke="#b68c60" stroke-dasharray="4 5"/>${[0,.5,1].map(f=>`<line x1="${L}" x2="${W-R}" y1="${T+f*(H-T-B)}" y2="${T+f*(H-T-B)}" stroke="#ecece7"/><text x="${L-7}" y="${T+f*(H-T-B)+4}" text-anchor="end">${fmt(high-f*span,0)}</text>`).join('')}${key==='fit'?`<path d="${path('speed')}" stroke="#b7b7b0" stroke-width="1" fill="none"/>`:''}<path d="${path(key)}" stroke="#252525" stroke-width="2" fill="none"/><line class="playhead" x1="${L}" x2="${L}" y1="${T}" y2="${H-B}" stroke="#9f5338"/><text x="${L}" y="${H-5}">0초</text><text x="${W-R}" y="${H-5}" text-anchor="end">${fmt(duration)}초</text></svg></div>`;
+  const path=k=>points.map((p,i)=>!Number.isFinite(p[k])?'':`${i===0 || p.break_before || !Number.isFinite(points[i-1][k])?'M':'L'}${x(p.t).toFixed(2)},${y(p[k]).toFixed(2)}`).join(' ');
+  return `<div class="card chart-card"><h2>${title}</h2><div class="chart-legend">${key==='fit'?'<span class="raw">누적 각도 차분</span><span>최소제곱 0.5초</span>':key==='acceleration'?'<span>속도의 중앙차분</span>':'<span>누적 회전각</span>'}<span class="target">${key==='acceleration'?'일정 속도':'목표'}</span></div><svg id="${id}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${title} 그래프. 선택한 시각부터 영상 재생"><line x1="${L}" x2="${W-R}" y1="${y(targetValue)}" y2="${y(targetValue)}" stroke="#b68c60" stroke-dasharray="4 5"/>${[0,.5,1].map(f=>`<line x1="${L}" x2="${W-R}" y1="${T+f*(H-T-B)}" y2="${T+f*(H-T-B)}" stroke="#ecece7"/><text x="${L-7}" y="${T+f*(H-T-B)+4}" text-anchor="end">${fmt(high-f*span,0)}</text>`).join('')}${key==='fit'?`<path d="${path(points.some(p=>Number.isFinite(p.difference))?'difference':'speed')}" stroke="#b7b7b0" stroke-width="1" fill="none"/>`:''}<path d="${path(key)}" stroke="#252525" stroke-width="2" fill="none"/><line class="playhead" x1="${L}" x2="${L}" y1="${T}" y2="${H-B}" stroke="#9f5338"/><text x="${L}" y="${H-5}">0초</text><text x="${W-R}" y="${H-5}" text-anchor="end">${fmt(duration)}초</text></svg></div>`;
 }
 
 function seek(t) {const video=$('result-video');video.currentTime=Math.max(0,t+currentRecord.media_offset);video.play().catch(()=>{});}
@@ -191,12 +202,12 @@ async function resultPage(id) {
   $('result-page').innerHTML=`<div class="page-title"><div><p class="eyebrow">TAKE RESULT</p><h1>${esc(r.title)}</h1><p class="subtle">${r.target_angle}° / ${r.target_duration}초 · ${r.direction==='right'?'오른쪽':'왼쪽'} · 안내음 ${r.audio?'ON':'OFF'} · ${esc(new Date(r.created).toLocaleString('ko-KR'))}</p></div><div class="result-heading-actions"><a href="#/" class="button primary">다시 촬영</a><a href="#/records" class="text-link">촬영 기록으로</a></div></div>
     <div class="metrics">${[['속도 오차 MAE',a.mae,'°/s'],['적정 속도 시간',a.in_band_percent,'%'],['누적 회전각',a.angle,'°'],['센서 관측 비율',a.coverage_percent,'%']].map(([name,value,unit])=>`<div class="metric-card"><span>${name}</span><strong>${fmt(value)}<small> ${unit}</small></strong></div>`).join('')}</div>
     ${a.coverage_percent<95?`<div class="notice">센서 공백 ${a.gap_count}개 · 전체 ${fmt(r.duration)}초 중 ${fmt(a.observed_duration)}초를 분석했습니다.</div>`:''}
-    <div class="result-grid"><div><video id="result-video" class="result-video" controls playsinline preload="metadata" src="/api/captures/${r.id}/video"></video>${chart(a.points,r.duration,'fit',a.target_speed,'회전 속도 · °/s','speed-chart')}${chart(a.points,r.duration,'angle',r.target_angle,'누적 회전각 · °','angle-chart')}</div>
+    <div class="result-grid"><div><video id="result-video" class="result-video" controls playsinline preload="metadata" src="/api/captures/${r.id}/video"></video>${chart(a.points,r.duration,'fit',a.target_speed,'회전 속도 · °/s','speed-chart')}${chart(a.points,r.duration,'angle',r.target_angle,'누적 회전각 · °','angle-chart')}${chart(a.points,r.duration,'acceleration',0,'속도 변화 · °/s²','acceleration-chart')}</div>
     <div><div class="card"><div class="card-heading"><h2>구간 다시 보기</h2><span class="small subtle">누르면 영상으로 이동</span></div><div class="segments">${a.segments.map(s=>`<button class="segment ${s.state}" data-time="${s.start}"><div><strong>${labels[s.state]}</strong><br><span>${fmt(s.start)}–${fmt(s.end)}초</span></div><span>${fmt(s.speed)} °/s ↗</span></button>`).join('') || '<p class="subtle small">분석할 연속 구간이 짧습니다.</p>'}</div></div>
     <div class="card advice-box"><div class="card-heading"><h2>다음 촬영을 위한 조언</h2></div><div id="advice-content"><p class="subtle">기록한 속도와 구간을 바탕으로 촬영 조언을 받아보세요.</p></div><button id="request-advice" class="button secondary wide">촬영 조언 받기</button></div>
-    <div class="card chart-card"><h2>분석 창 비교</h2><table><thead><tr><th>창 길이</th><th>속도 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.windows.map(w=>`<tr><td>${w.window}초</td><td>${fmt(w.mae)} °/s</td><td>${fmt(w.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">누적 각도에 직선을 맞춰 구한 속도입니다. 그래프는 0.5초 창을 사용합니다.</p></div></div></div>`;
+    ${a.methods?`<div class="card chart-card"><h2>속도 계산 비교</h2><table><thead><tr><th>방법</th><th>목표 대비 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.methods.map(m=>`<tr><td>${m.method==='difference'?'중앙차분':'최소제곱 0.5초'}</td><td>${fmt(m.mae)} °/s</td><td>${fmt(m.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">두 방법이 모두 계산된 ${fmt(a.methods[0].observed_duration)}초 구간에서 목표 속도와 비교합니다.</p></div>`:''}<div class="card chart-card"><h2>분석 창 비교</h2><table><thead><tr><th>창</th><th>분석 시간</th><th>속도 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.windows.map(w=>`<tr><td>${w.window}초</td><td>${fmt(w.observed_duration)}초</td><td>${fmt(w.mae)} °/s</td><td>${fmt(w.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">누적 각도에 직선을 맞춰 구한 속도입니다. 그래프는 0.5초 창을 사용합니다.</p></div></div></div>`;
   $('result-page').querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
-  for(const id of ['speed-chart','angle-chart']) $(id).onclick=e=>{
+  for(const id of ['speed-chart','angle-chart','acceleration-chart']) $(id).onclick=e=>{
     const bounds=$(id).getBoundingClientRect();const x=(e.clientX-bounds.left)/bounds.width*640;
     seek(Math.max(0,Math.min(r.duration,(x-42)/(640-42-16)*r.duration)));
   };
@@ -225,4 +236,5 @@ async function route() {
   try {if(page==='records')await recordsPage();if(page==='result')await resultPage(path.split('/')[2]);}
   catch(error){message(error.message);}
 }
-window.addEventListener('hashchange',route);route();
+window.addEventListener('hashchange',route);
+api('/api/access').then(status=>{if(!status.authenticated)$('access-dialog').showModal();else route();}).catch(error=>message(error.message));

@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import json
 
 if sys.argv[1] == 'login':
     docker = shutil.which('docker')
@@ -18,3 +19,8 @@ elif sys.argv[1] == 'summary':
     if source.exists():
         with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a', encoding='utf-8') as stream:
             stream.write(source.read_text(encoding='utf-8'))
+elif sys.argv[1] == 'code':
+    runtime = Path(sys.argv[2] if len(sys.argv) > 2 else '.runtime')
+    name = json.loads((runtime / 'active.json').read_text())['name']
+    probe = "from pathlib import Path; print(Path('/data/.access-key').read_text().strip()[:8].upper())"
+    subprocess.run(['docker', 'exec', name, 'python', '-c', probe], check=True, timeout=10)

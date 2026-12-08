@@ -25,9 +25,9 @@ jobs:
       - name: Run Python and C++ tests
         run: |
           mkdir -p artifacts
-          docker run --rm -v "$PWD/artifacts:/app/artifacts" pan-tests python -m pytest -q --junitxml=artifacts/tests.xml
+          docker run --rm --network none -v "$PWD/artifacts:/app/artifacts" pan-tests python -m pytest -q --junitxml=artifacts/tests.xml
       - name: Run browser logic tests
-        run: docker run --rm pan-tests node --test tests/motion.test.mjs
+        run: docker run --rm --network none pan-tests node --test tests/motion.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

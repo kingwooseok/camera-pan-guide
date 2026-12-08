@@ -35,7 +35,7 @@ inline json metrics(const std::vector<double>& t, const std::vector<double>& spe
 inline json analyze_series(const std::vector<double>& t, const std::vector<double>& speed, double target, double duration) {
     const size_t N = t.size();
     const double missing = std::numeric_limits<double>::quiet_NaN();
-    std::vector<double> angle(N, 0), fitted(N, missing), acceleration(N, missing);
+    std::vector<double> angle(N, 0), fitted(N, missing), acceleration(N, missing), difference(N, missing);
     std::vector<std::pair<size_t, size_t>> blocks;
     size_t start = 0;
     for (size_t i = 1; i <= N; ++i) {
@@ -72,6 +72,9 @@ inline json analyze_series(const std::vector<double>& t, const std::vector<doubl
     }
     for (const auto& [begin, end] : blocks) {
         if (end - begin < 2) continue;
+        const auto velocity = differentiate(std::vector<double>(t.begin() + begin, t.begin() + end),
+                                           std::vector<double>(angle.begin() + begin, angle.begin() + end));
+        std::copy(velocity.begin(), velocity.end(), difference.begin() + begin);
         const auto d = differentiate(std::vector<double>(t.begin() + begin, t.begin() + end),
                                     std::vector<double>(fitted.begin() + begin, fitted.begin() + end));
         std::copy(d.begin(), d.end(), acceleration.begin() + begin);
@@ -79,6 +82,7 @@ inline json analyze_series(const std::vector<double>& t, const std::vector<doubl
     json points = json::array();
     for (size_t i = 0; i < N; ++i)
         points.push_back({{"t", t[i]}, {"speed", speed[i]}, {"angle", angle[i]},
+            {"difference", std::isfinite(difference[i]) ? json(difference[i]) : json(nullptr)},
             {"fit", std::isfinite(fitted[i]) ? json(fitted[i]) : json(nullptr)},
             {"acceleration", std::isfinite(acceleration[i]) ? json(acceleration[i]) : json(nullptr)},
             {"break_before", i > 0 && t[i] - t[i - 1] > .25000001}});
@@ -87,5 +91,13 @@ inline json analyze_series(const std::vector<double>& t, const std::vector<doubl
     result["coverage_percent"] = std::min(100.0, result["observed_duration"].get<double>() / duration * 100);
     result["gap_count"] = blocks.size() - 1;
     result["points"] = points; result["windows"] = windows; result["target_speed"] = target;
+    // 방법 비교는 두 계산이 모두 가능한 같은 시각 구간으로 맞춘다.
+    auto common_difference = difference, common_fitted = fitted;
+    for (size_t i = 0; i < N; ++i)
+        if (!std::isfinite(difference[i]) || !std::isfinite(fitted[i]))
+            common_difference[i] = common_fitted[i] = missing;
+    auto direct = metrics(t, common_difference, target); direct["method"] = "difference";
+    auto smooth = metrics(t, common_fitted, target); smooth["method"] = "least_squares";
+    result["methods"] = json::array({direct, smooth});
     return result;
 }
