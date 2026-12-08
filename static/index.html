@@ -6,6 +6,12 @@
   <link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script>
 </head>
 <body>
+<dialog id="access-dialog" aria-labelledby="access-title"><form id="access-form">
+  <p class="eyebrow">PAN GUIDE</p><h2 id="access-title">촬영할 PC에 연결</h2>
+  <p class="subtle small">PC에서 확인한 접속 코드 8자리를 입력해 주세요.</p>
+  <label for="access-code" class="small">접속 코드</label><input id="access-code" maxlength="8" minlength="8" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+  <p id="access-error" role="status" class="small"></p><button id="access-submit" class="button primary wide">연결하기</button>
+</form></dialog>
 <header class="topbar"><a class="brand" href="#/">◉ <span>PAN GUIDE</span></a><nav aria-label="주 메뉴"><a href="#/" id="nav-shoot" class="active">촬영</a><a href="#/records" id="nav-records">촬영 기록</a></nav></header>
 <main>
 <div id="message" role="status" class="notice" hidden></div>

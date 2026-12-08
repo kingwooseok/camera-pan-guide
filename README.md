@@ -34,6 +34,12 @@ python scripts/deploy.py --image camera-pan-guide:local --revision local --no-pu
 
 휴대폰 Chrome에서 `http://PC주소:8080/setup/`를 열고 안내에 따라 인증서를 설치합니다. 촬영 주소는 `https://PC주소:8443/`입니다.
 
+처음 연결할 때 아래 명령으로 PC에서 접속 코드를 확인하고 화면에 입력합니다. 촬영 기록과 영상은 연결한 기기에서 조회할 수 있습니다.
+
+```powershell
+python scripts/runner.py code .runtime
+```
+
 ## 촬영하기
 
 1. 휴대폰을 가로로 잡고 카메라를 준비합니다.

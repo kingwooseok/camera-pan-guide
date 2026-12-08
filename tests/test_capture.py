@@ -9,6 +9,12 @@ from app.main import create_app
 from app.analysis import analyze
 
 
+def authorized_app(tmp_path):
+    app = create_app(tmp_path)
+    secret = (tmp_path / '.access-key').read_text().strip()
+    return TestClient(app, headers={'X-Pan-Access': secret, 'X-Pan-Request': '1'})
+
+
 def capture():
     return {
         "id": str(uuid.uuid4()), "title": "팬 촬영",
@@ -61,11 +67,11 @@ def test_exact_tolerance_boundary_is_steady_after_line_fit():
 
 def test_capture_survives_new_application_and_retry_is_idempotent(tmp_path):
     payload = capture()
-    with TestClient(create_app(tmp_path)) as client:
+    with authorized_app(tmp_path) as client:
         response = upload(client, payload)
         assert response.status_code == 201
         assert upload(client, payload).status_code == 200
-    with TestClient(create_app(tmp_path)) as client:
+    with authorized_app(tmp_path) as client:
         items = client.get('/api/captures').json()
         assert len(items) == 1
         assert items[0]['id'] == payload['id']
@@ -82,14 +88,14 @@ def test_invalid_input_is_rejected_without_storing_anything(tmp_path, change):
     if change == 'axis': payload['calibration']['axis'] = [0, 0, 0]
     if change == 'duration': payload['duration'] = 0
     if change == 'unknown_direction': payload['direction'] = 'up'
-    with TestClient(create_app(tmp_path)) as client:
+    with authorized_app(tmp_path) as client:
         assert upload(client, payload).status_code == 422
         assert client.get('/api/captures').json() == []
 
 
 def test_reusing_id_with_changed_record_returns_conflict(tmp_path):
     payload = capture()
-    with TestClient(create_app(tmp_path)) as client:
+    with authorized_app(tmp_path) as client:
         assert upload(client, payload).status_code == 201
         payload['audio'] = False
         assert upload(client, payload).status_code == 409
@@ -97,12 +103,12 @@ def test_reusing_id_with_changed_record_returns_conflict(tmp_path):
 
 
 def test_invalid_video_and_unknown_id(tmp_path):
-    with TestClient(create_app(tmp_path)) as client:
+    with authorized_app(tmp_path) as client:
         assert upload(client, capture(), b'not a video').status_code == 422
         assert client.get('/api/captures/' + str(uuid.uuid4())).status_code == 404
 
 
 def test_health_reports_revision_and_persistent_store(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_REVISION', 'test-revision')
-    with TestClient(create_app(tmp_path)) as client:
+    with authorized_app(tmp_path) as client:
         assert client.get('/health').json() == {'status': 'ok', 'revision': 'test-revision', 'storage': 'ok'}

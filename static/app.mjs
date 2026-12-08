@@ -10,11 +10,21 @@ let audioContext, buffers={}, currentRecord, busy=false;
 
 function message(text) { $('message').textContent=text; $('message').hidden=!text; }
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const response = await fetch(path, {...options, headers:{'X-Pan-Request':'1',...options?.headers}});
   const data = await response.json();
+  if (response.status===401) $('access-dialog').showModal();
   if (!response.ok) throw new Error(typeof data.detail==='string' ? data.detail : '요청을 처리하지 못했습니다. 다시 시도해 주세요.');
   return data;
 }
+$('access-form').onsubmit=async event=>{
+  event.preventDefault(); $('access-submit').disabled=true;
+  try {
+    await api('/api/access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('access-code').value})});
+    $('access-code').value='';$('access-error').textContent='';$('access-dialog').close();route();
+  } catch(error) {$('access-error').textContent=error.message;}
+  finally {$('access-submit').disabled=false;}
+};
+$('access-dialog').addEventListener('cancel',event=>event.preventDefault());
 function target() { return Number($('angle').value) / Number($('duration').value); }
 for (const id of ['angle','duration']) $(id).addEventListener('input', () => $('target-speed').textContent=fmt(target()));
 
@@ -61,12 +71,13 @@ $('prepare').onclick=async () => {
     if (!window.isSecureContext) throw new Error('휴대폰에서는 HTTPS 접속 주소를 열어 주세요.');
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Android Chrome에서 열어 주세요.');
     const permission = typeof window.DeviceMotionEvent?.requestPermission==='function' ? window.DeviceMotionEvent.requestPermission() : Promise.resolve('granted');
-    const audioReady=prepareAudio();
+    const audioReady=prepareAudio().then(()=>null,error=>error);
     if (await permission!=='granted') throw new Error('촬영을 위해 동작 센서 권한을 허용해 주세요.');
     stream?.getTracks().forEach(track=>track.stop());
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
     $('preview').srcObject=stream; await $('preview').play();
-    await audioReady;
+    const audioError=await audioReady;
+    if(audioError)throw audioError;
     $('preview-empty').hidden=true; $('calibrate').disabled=false;
     $('prepare').textContent='카메라 다시 준비';
     $('prepare-help').textContent='휴대폰을 가로로 잡고 회전 센서를 보정해 주세요.';
@@ -225,4 +236,5 @@ async function route() {
   try {if(page==='records')await recordsPage();if(page==='result')await resultPage(path.split('/')[2]);}
   catch(error){message(error.message);}
 }
-window.addEventListener('hashchange',route);route();
+window.addEventListener('hashchange',route);
+api('/api/access').then(status=>{if(!status.authenticated)$('access-dialog').showModal();else route();}).catch(error=>message(error.message));
