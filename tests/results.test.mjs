@@ -36,3 +36,23 @@ test('영상 보정이 실패해도 촬영 조언은 표시한다',async()=>{
   assert.equal(advice.state,'ready');assert.equal(correction.state,'failed');
   assert.match(correction.error,/영상 파일/);
 });
+
+test('앞 작업이 오래 걸려도 대기 중인 보정을 실패로 바꾸지 않는다',async()=>{
+  let polls=0,correction;
+  await startResultTasks('queued',{
+    request:async path=>path.endsWith('/advice')?{source:'rules',items:[]}:
+      ++polls>700?{state:'ready',download_url:'/ready.mp4'}:{state:'queued'},
+    onAdvice:()=>{},onCorrection:v=>correction=v,isCurrent:()=>true,wait:async()=>{},
+  });
+  assert.equal(correction.state,'ready');
+});
+
+test('보정 재시도는 이미 받은 조언을 다시 요청하지 않는다',async()=>{
+  const calls=[];
+  await startResultTasks('retry',{
+    request:async path=>{calls.push(path);return {state:'ready'};},
+    onAdvice:()=>assert.fail('기존 조언 유지'),onCorrection:()=>{},isCurrent:()=>true,
+    only:'correction',
+  });
+  assert.deepEqual(calls,['/api/captures/retry/correction']);
+});
