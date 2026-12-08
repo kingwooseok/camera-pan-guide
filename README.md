@@ -70,7 +70,7 @@ docker run --rm camera-pan-guide:test node --test tests/motion.test.mjs
 
 PR에서는 테스트가 실행됩니다. main에 병합하면 테스트 성공 후 GHCR에 커밋별 Docker 이미지를 올리고 PC Runner가 배포합니다. `test` 실패 시 `publish`와 `deploy`는 실행되지 않습니다.
 
-Runner에는 `self-hosted`, `Windows`, `X64`, `camera-pan-guide` 라벨을 지정합니다. 저장소 Secret `FACTCHAT_API_KEY`, Variable `FACTCHAT_MODEL`을 배포 단계에서만 전달합니다. `PAN_PYTHON` Variable에는 PC에 설치된 Python 실행 파일 경로를 지정합니다. Runner의 Docker Desktop을 실행해 둡니다. `.github/workflows/ci.yml`의 `PAN_RUNTIME_DIR`은 인증서와 프록시 설정을 보관할 폴더입니다.
+Runner에는 `self-hosted`, `Windows`, `X64`, `camera-pan-guide` 라벨을 지정합니다. 저장소 Secret `FACTCHAT_API_KEY`, Variable `FACTCHAT_MODEL`을 배포 단계에서만 전달합니다. `PAN_PYTHON` Variable에는 PC에 설치된 Python 실행 파일 경로를, `PAN_RUNTIME_DIR` Variable에는 인증서와 프록시 설정을 보관할 폴더의 전체 경로를 지정합니다. Runner의 Docker Desktop을 실행해 둡니다.
 
 새 컨테이너의 상태, 버전, 저장 볼륨과 촬영 목록을 확인한 뒤 Nginx를 전환합니다. 이전 컨테이너는 다음 배포까지 유지합니다. 전환 실패 시 이전 설정으로 복구하고 상태를 검사합니다. 실행 기록과 배포 전·중·후 요청 요약은 Actions Artifact와 Summary에 남습니다.
 

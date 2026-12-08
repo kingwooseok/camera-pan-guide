@@ -67,7 +67,7 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PAN_PYTHON: ${{ vars.PAN_PYTHON || 'python' }}
-      PAN_RUNTIME_DIR: C:\Users\wooseok\Desktop\오픈소스sw\tmp\camera-runtime
+      PAN_RUNTIME_DIR: ${{ vars.PAN_RUNTIME_DIR }}
     steps:
       - uses: actions/checkout@v4
       - name: Connect Docker
