@@ -95,3 +95,15 @@ dialog{border:1px solid #deded9;border-radius:12px;padding:32px;width:min(90vw,3
 @media(prefers-reduced-motion:reduce) {
   #pan-guide-dot {transition: none;}
 }
+.result-details > .advice-box {margin-top:0;}
+.result-details > .correction-card,
+.result-details > .segment-card {margin-top:18px;}
+@media(max-width:900px) {
+  .result-grid {display:flex;flex-direction:column;gap:18px;}
+  .result-original,.result-details {display:contents;}
+  .result-details > .advice-box {order:0;}
+  .result-original > video {order:1;}
+  .result-details > .correction-card {order:2;margin:0;}
+  .result-details > .segment-card {order:3;margin:0;}
+  .result-grid .chart-card {order:4;margin:0;}
+}
