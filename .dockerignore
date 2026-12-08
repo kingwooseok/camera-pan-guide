@@ -1,0 +1,12 @@
+.git
+.env*
+certs
+data
+artifacts
+build
+__pycache__
+.pytest_cache
+.venv
+node_modules
+*.mp4
+*.webm
