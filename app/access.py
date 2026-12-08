@@ -35,13 +35,13 @@ class Access:
 
     def allowed(self, request: Request):
         token = request.headers.get('X-Pan-Access', '')
-        if token and hmac.compare_digest(token, self.secret):
+        if token and hmac.compare_digest(token.encode(), self.secret.encode()):
             return True
         try:
             expires, signature = request.cookies.get('pan_session', '').split('.')
             if int(expires) <= time.time(): return False
             expected = hmac.new(self.secret.encode(), expires.encode(), hashlib.sha256).hexdigest()
-            return hmac.compare_digest(signature, expected)
+            return hmac.compare_digest(signature.encode(), expected.encode())
         except (ValueError, TypeError):
             return False
 
@@ -51,6 +51,7 @@ def same_origin(request: Request):
     if request.headers.get('Sec-Fetch-Site') == 'cross-site': return False
     origin = request.headers.get('Origin')
     if not origin: return True
-    parsed = urlsplit(origin)
+    try: parsed = urlsplit(origin)
+    except ValueError: return False
     scheme = request.headers.get('X-Forwarded-Proto', request.url.scheme)
     return parsed.scheme == scheme and parsed.netloc == request.headers.get('host')

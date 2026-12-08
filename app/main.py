@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -54,7 +55,7 @@ def create_app(data_dir=None):
             code = str(body.get('code', '')).strip().upper()
         except (ValueError, AttributeError):
             raise HTTPException(422, '접속 코드 8자리를 입력해 주세요.')
-        if not hmac.compare_digest(code, access.code):
+        if not re.fullmatch('[0-9A-F]{8}', code) or not hmac.compare_digest(code, access.code):
             raise HTTPException(401, '접속 코드가 맞지 않습니다.')
         response = JSONResponse({'authenticated': True})
         response.set_cookie('pan_session', access.session(), max_age=7*86400, httponly=True,
