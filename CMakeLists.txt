@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(pan_core LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+find_package(nlohmann_json 3.2 REQUIRED)
+add_executable(pan_core core/main.cpp)
+target_link_libraries(pan_core PRIVATE Eigen3::Eigen nlohmann_json::nlohmann_json)
+target_compile_options(pan_core PRIVATE -Wall -Wextra -Wpedantic)
