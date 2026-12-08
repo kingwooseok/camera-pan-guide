@@ -1,5 +1,6 @@
 #include "numerics.hpp"
 #include "wave.hpp"
+#include "series.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
 using nlohmann::json;
@@ -16,7 +17,8 @@ int main() {
             const auto x = input.at("times").get<std::vector<double>>();
             const auto y = input.at("values").get<std::vector<double>>();
             validate_samples(x, y);
-            if (operation == "integrate") result = integrate(x, y);
+            if (operation == "series") result = analyze_series(x, y, input.at("target"), input.at("duration"));
+            else if (operation == "integrate") result = integrate(x, y);
             else if (operation == "differentiate") result = differentiate(x, y);
             else if (operation == "fit") {
                 auto C = line_fit(x, y);
