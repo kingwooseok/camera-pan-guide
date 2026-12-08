@@ -16,30 +16,37 @@
 <main>
 <div id="message" role="status" class="notice" hidden></div>
 <section id="shoot-page">
-  <div class="page-title"><div><p class="eyebrow">CAMERA PAN GUIDE</p><h1>일정한 속도로, 부드럽게.</h1><p class="subtle">회전 속도를 소리로 안내받고 촬영한 구간을 다시 살펴보세요.</p></div><span id="ready-badge" class="badge">촬영 준비</span></div>
+  <div class="page-title"><div><p class="eyebrow">CAMERA PAN GUIDE</p><h1>팬 촬영</h1><p class="subtle">목표 각도에서 촬영을 마치고, 원하는 길이로 영상을 보정합니다.</p></div><span id="ready-badge" class="badge">촬영 준비</span></div>
   <div class="shoot-grid">
     <div class="preview-column">
-      <div class="viewfinder">
+      <div id="viewfinder" class="viewfinder">
         <video id="preview" autoplay muted playsinline></video>
         <div class="grid-lines" aria-hidden="true"></div>
-        <div id="preview-empty" class="preview-empty"><span class="camera-symbol">◉</span><strong>휴대폰 카메라를 준비해 주세요</strong><span>가로로 들고 오른쪽 또는 왼쪽으로 팬 촬영합니다.</span></div>
+        <div id="preview-empty" class="preview-empty"><span class="camera-symbol">◉</span><strong>휴대폰 카메라를 준비해 주세요</strong><span>가로와 세로 모두 촬영할 수 있습니다.</span></div>
+        <div id="pan-guide" class="pan-guide" hidden>
+          <div class="pan-guide-ring">
+            <div class="pan-guide-rail" aria-hidden="true"><span class="pan-guide-center"></span><span id="pan-guide-dot"></span></div>
+            <strong id="pan-guide-label">촬영 준비 완료</strong>
+            <span id="pan-guide-angle">0 / 90°</span>
+          </div>
+        </div>
         <span id="record-indicator" class="record-indicator" hidden>● REC <span id="elapsed">0.0</span></span>
         <div id="calibration-overlay" class="calibration-overlay" hidden><strong id="calibration-title"></strong><span id="calibration-help"></span></div>
+        <button id="stop" class="button stop-overlay" hidden>촬영 마치기</button>
       </div>
       <div class="speed-strip"><div><span>현재 속도</span><strong><span id="live-speed">—</span><small> °/s</small></strong></div><div class="state-box"><span id="live-state">준비 중</span><div class="meter"><i id="meter-fill"></i></div></div><div class="align-right"><span>목표 속도</span><strong><span id="target-speed">15</span><small> °/s</small></strong></div></div>
       <p class="hint">낮은음은 조금 더 빠르게, 높은음은 조금 더 천천히. 적정 속도에서는 소리가 멈춥니다.</p>
     </div>
     <aside class="settings card">
-      <div class="card-heading"><h2>촬영 설정</h2><span class="subtle small">01 / 준비</span></div>
+      <div class="card-heading"><h2>촬영 설정</h2></div>
       <label>기록 이름<input id="title" maxlength="60" value="팬 촬영" autocomplete="off"></label>
-      <div class="field-pair"><label>목표 각도 <span class="unit">°</span><input id="angle" type="number" min="10" max="360" value="90"></label><label>촬영 시간 <span class="unit">초</span><input id="duration" type="number" min="2" max="30" value="6"></label></div>
+      <div class="field-pair"><label>목표 각도 <span class="unit">°</span><input id="angle" type="number" min="10" max="360" value="90"></label><label>목표 영상 길이 <span class="unit">초</span><input id="duration" type="number" min="2" max="30" value="6"></label></div>
       <label>회전 방향<select id="direction"><option value="right">오른쪽 →</option><option value="left">← 왼쪽</option></select></label>
       <label class="switch-row"><span>소리로 속도 안내</span><input id="audio-enabled" type="checkbox" checked></label>
       <div class="divider"></div>
       <button id="prepare" class="button secondary wide">카메라 준비</button>
       <button id="calibrate" class="button secondary wide" disabled>회전 센서 보정</button>
       <button id="record" class="button primary wide" disabled>촬영 시작</button>
-      <button id="stop" class="button danger wide" hidden>촬영 마치기</button>
       <button id="retry" class="button primary wide" hidden>저장 다시 시도</button>
       <button id="discard" class="button secondary wide" hidden>이 촬영 지우고 다시 찍기</button>
       <p class="small subtle" id="prepare-help">카메라 준비 → 센서 보정 → 촬영 시작</p>

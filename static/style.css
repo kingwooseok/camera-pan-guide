@@ -11,3 +11,87 @@ dialog{border:1px solid #deded9;border-radius:12px;padding:32px;width:min(90vw,3
  .settings .switch-row{font-size:11px}.settings .button{padding:8px 6px;font-size:11px;margin:0}.settings #prepare-help{font-size:10px;margin:0;line-height:1.5}
  footer{display:none}.calibration-overlay strong{font-size:20px}
 }
+.viewfinder[data-orientation="portrait"] {
+  width: min(100%, 440px);
+  aspect-ratio: 9 / 16;
+  height: auto;
+  max-height: min(58dvh, 570px);
+  margin-inline: auto;
+}
+.pan-guide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: #fff;
+  --pan-progress: 0%;
+  --guide-dot: 50%;
+}
+.pan-guide-ring {
+  position: relative;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 7px;
+  width: clamp(112px, 18vmin, 144px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #1117;
+  box-shadow: 0 0 0 1px #0007;
+  text-shadow: 0 1px 2px #000;
+}
+.pan-guide-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(#fff 0 var(--pan-progress), #ffffff60 var(--pan-progress) 100%);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+}
+.pan-guide-rail {
+  position: relative;
+  width: 72px;
+  height: 2px;
+  margin: 4px 0 2px;
+  border-radius: 2px;
+  background: #fff9;
+}
+.pan-guide-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+#pan-guide-dot {
+  position: absolute;
+  left: var(--guide-dot);
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  box-shadow: 0 0 0 2px #0008;
+  transition: left .12s;
+}
+.pan-guide[data-state="fast"] #pan-guide-dot,
+.pan-guide[data-state="reverse"] #pan-guide-dot {background: #ffd99e;}
+.pan-guide[data-state="slow"] #pan-guide-dot {background: #cbe6ff;}
+#pan-guide-label {font-size: 12px;}
+#pan-guide-angle {font-size: 12px;font-variant-numeric: tabular-nums;}
+.button.stop-overlay {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  color: #fff;
+  border-color: #ffffff80;
+  background: #1b1b1bdd;
+}
+@media(prefers-reduced-motion:reduce) {
+  #pan-guide-dot {transition: none;}
+}

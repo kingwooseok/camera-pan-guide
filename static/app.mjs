@@ -1,12 +1,20 @@
-import {projectRate, calibration, CueState, canCollect, canStart} from './motion.mjs';
+import {projectRate, calibration, CueState, canCollect, canStart, PanProgress,
+        sampleTimestamp, sensorTimeoutMs} from './motion.mjs';
+
+import {startResultTasks} from './results.mjs';
 
 const $ = id => document.getElementById(id);
 const labels = {slow:'조금 더 빠르게',steady:'적정 속도',fast:'조금 더 천천히',reverse:'회전 방향 확인'};
 const esc = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const fmt = (v, n=1) => typeof v === 'number' && Number.isFinite(v) ? v.toFixed(n) : '—';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const maxCaptureSeconds = 120;
+const maxSamples = 30000;
+const portraitScreen = window.matchMedia('(orientation: portrait)');
+const screenPose = () => screen.orientation?.type ?? (portraitScreen.matches ? 'portrait' : 'landscape');
+const orientation = () => screenPose().startsWith('portrait') ? 'portrait' : 'landscape';
 let stream, config, motionRows=[], recent=[], recording, recorder, stopTimer, pending;
-let audioContext, buffers={}, currentRecord, busy=false;
+let audioContext, buffers={}, currentRecord, busy=false, calibratedPose;
 
 function message(text) { $('message').textContent=text; $('message').hidden=!text; }
 async function api(path, options) {
@@ -26,26 +34,66 @@ $('access-form').onsubmit=async event=>{
 };
 $('access-dialog').addEventListener('cancel',event=>event.preventDefault());
 function target() { return Number($('angle').value) / Number($('duration').value); }
-for (const id of ['angle','duration']) $(id).addEventListener('input', () => $('target-speed').textContent=fmt(target()));
+for (const id of ['angle','duration']) $(id).addEventListener('input', () => {
+  $('target-speed').textContent=fmt(target());
+  if (!recording) updateGuide(0, Number($('angle').value));
+});
+
+function updateGuide(angle, goal, state, speedRatio = 1) {
+  const progress = goal > 0 ? Math.max(0, Math.min(1, angle / goal)) : 0;
+  const dotPosition = 50 + Math.max(-1, Math.min(1, (speedRatio - 1) / .5)) * 43;
+  $('pan-guide').style.setProperty('--pan-progress', `${progress * 100}%`);
+  $('pan-guide').style.setProperty('--guide-dot', `${dotPosition}%`);
+  $('pan-guide').dataset.state=state ?? 'ready';
+  $('pan-guide-label').textContent=state ? labels[state] : '촬영 준비 완료';
+  $('pan-guide-angle').textContent=`${fmt(angle,0)} / ${fmt(goal,0)}°`;
+}
+
+function refreshPose() {
+  $('viewfinder').dataset.orientation=orientation();
+  if (recording && recording.pose !== screenPose()) stopRecording('orientation_changed');
+  if (config && calibratedPose !== screenPose()) {
+    config=null; recent=[];
+    $('pan-guide').hidden=true;
+    $('record').disabled=true;
+    $('ready-badge').textContent='센서 보정';
+    if (!recording && !pending) $('prepare-help').textContent='자세가 바뀌었습니다. 회전 센서를 다시 보정해 주세요.';
+  }
+}
+refreshPose();
+if (screen.orientation?.addEventListener) screen.orientation.addEventListener('change', refreshPose);
+else portraitScreen.addEventListener('change', refreshPose);
 
 window.addEventListener('devicemotion', event => {
   const r = event.rotationRate;
   if (!r || ![r.alpha,r.beta,r.gamma].every(v => typeof v==='number' && Number.isFinite(v))) return;
-  const now=performance.now();
-  motionRows.push({at:now, vector:[r.alpha,r.beta,r.gamma]});
-  motionRows=motionRows.filter(row => now-row.at<5000);
+  const at=sampleTimestamp(event.timeStamp,performance.now(),motionRows.at(-1)?.at);
+  if (at===null) return;
+  motionRows.push({at, vector:[r.alpha,r.beta,r.gamma]});
+  motionRows=motionRows.filter(row => at-row.at<5000);
   if (!config) return;
   const speed=projectRate(r,config,recording?.direction ?? $('direction').value);
-  recent.push({at:now,speed}); recent=recent.filter(row => now-row.at<200);
+  recent.push({at,speed}); recent=recent.filter(row => at-row.at<200);
   const average=recent.reduce((sum,row)=>sum+row.speed,0)/recent.length;
   $('live-speed').textContent=fmt(average);
   $('meter-fill').style.width=`${Math.min(100,Math.max(0,average/(recording?.targetSpeed ?? target())*50))}%`;
-  if (canCollect(recording, now)) {
-    const t=(now-recording.start)/1000;
+  if (canCollect(recording, at)) {
+    const t=(at-recording.start)/1000;
+    if (t >= maxCaptureSeconds || recording.samples.length >= maxSamples) {
+      stopRecording('time_limit');
+      return;
+    }
     recording.samples.push({t,alpha:r.alpha,beta:r.beta,gamma:r.gamma});
+    recording.lastSampleAt=at;
+    const {angle,reached}=recording.progress.update(t,speed);
     const cue=recording.cue.update(average,t);
     $('live-state').textContent=labels[cue.state];
     $('elapsed').textContent=fmt(t);
+    updateGuide(angle,recording.target_angle,cue.state,average/recording.targetSpeed);
+    if (reached) {
+      stopRecording('target_reached');
+      return;
+    }
     if (cue.play && recording.audio) playCue(cue.state);
   }
 });
@@ -67,6 +115,7 @@ function playCue(kind) {
 $('prepare').onclick=async () => {
   if (busy || pending) return;
   busy=true; $('prepare').disabled=true; message('');
+  config=null; $('pan-guide').hidden=true; $('record').disabled=true; $('calibrate').disabled=true;
   try {
     if (!window.isSecureContext) throw new Error('휴대폰에서는 HTTPS 접속 주소를 열어 주세요.');
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Android Chrome에서 열어 주세요.');
@@ -74,14 +123,15 @@ $('prepare').onclick=async () => {
     const audioReady=prepareAudio().then(()=>null,error=>error);
     if (await permission!=='granted') throw new Error('촬영을 위해 동작 센서 권한을 허용해 주세요.');
     stream?.getTracks().forEach(track=>track.stop());
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
+    // 카메라 해상도는 기본 센서 방향으로 요청하고 브라우저가 촬영 화면을 회전한다.
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:30}},audio:false});
     $('preview').srcObject=stream; await $('preview').play();
     const audioError=await audioReady;
     if(audioError)throw audioError;
     $('preview-empty').hidden=true; $('calibrate').disabled=false;
+    refreshPose();
     $('prepare').textContent='카메라 다시 준비';
-    $('prepare-help').textContent='휴대폰을 가로로 잡고 회전 센서를 보정해 주세요.';
-    config=null; $('record').disabled=true;
+    $('prepare-help').textContent='가로 또는 세로 자세를 정하고 회전 센서를 보정해 주세요.';
   } catch (error) { message(error.name==='NotAllowedError' ? '주소 옆 권한 설정에서 카메라와 동작 센서를 허용해 주세요.' : error.message); }
   finally { busy=false; $('prepare').disabled=false; }
 };
@@ -89,20 +139,25 @@ $('prepare').onclick=async () => {
 $('calibrate').onclick=async () => {
   if (busy || pending) return;
   busy=true; $('calibrate').disabled=true; $('record').disabled=true; $('prepare').disabled=true;
-  config=null; message(''); $('calibration-overlay').hidden=false;
+  const pose = screenPose();
+  config=null; message(''); $('pan-guide').hidden=true; $('calibration-overlay').hidden=false;
   try {
     $('calibration-title').textContent='휴대폰을 멈춰 주세요';
-    $('calibration-help').textContent='가로로 들고 촬영할 자세를 유지합니다.';
+    $('calibration-help').textContent='촬영할 자세를 그대로 유지합니다.';
     await sleep(800); let started=performance.now(); await sleep(1500);
     const still=motionRows.filter(r=>r.at>=started).map(r=>r.vector);
     $('calibration-title').textContent='오른쪽으로 천천히 돌려 주세요';
     $('calibration-help').textContent='화면을 위아래로 기울이지 않고 조금만 회전합니다.';
     await sleep(400); started=performance.now(); await sleep(1800);
     const turn=motionRows.filter(r=>r.at>=started).map(r=>r.vector);
+    if (pose !== screenPose()) throw new Error('자세가 바뀌었습니다. 다시 보정해 주세요.');
     config=calibration(still,turn);
+    calibratedPose=pose;
     recent=[]; $('record').disabled=false; $('ready-badge').textContent='촬영 가능';
     $('prepare-help').textContent='시작 방향으로 돌아온 뒤 촬영을 시작하세요.';
     $('live-state').textContent='준비 완료';
+    updateGuide(0,Number($('angle').value));
+    $('pan-guide').hidden=false;
   } catch(error) { message(error.message); }
   finally { busy=false; $('calibration-overlay').hidden=true; $('calibrate').disabled=false; $('prepare').disabled=false; }
 };
@@ -114,44 +169,73 @@ function lockSettings(locked) {
 }
 $('record').onclick=async () => {
   if (!canStart({busy,ready:config && stream,pending,recording})) return;
+  refreshPose();
+  if (!config) return;
   const angle=Number($('angle').value), duration=Number($('duration').value);
   if (!(angle>=10 && angle<=360 && duration>=2 && duration<=30)) {message('각도는 10–360°, 시간은 2–30초로 입력해 주세요.');return;}
   if (!motionRows.length || performance.now()-motionRows.at(-1).at>500) {message('동작 센서가 멈췄습니다. 센서 권한을 확인하고 다시 보정해 주세요.');return;}
   busy=true; $('record').disabled=true;
   try {
     await audioContext?.resume();
+    refreshPose();
+    if (!config) return;
     const mime=['video/webm;codecs=vp8','video/webm','video/mp4'].find(v=>MediaRecorder.isTypeSupported(v));
     recorder=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:2500000}:undefined);
     const chunks=[];
     recording={id:crypto.randomUUID(),title:$('title').value.trim() || '팬 촬영',target_angle:angle,target_duration:duration,
       direction:$('direction').value,audio:$('audio-enabled').checked,calibration:config,samples:[],
-      targetSpeed:angle/duration,cue:new CueState(angle/duration),start:null,called:performance.now()};
+      orientation:orientation(),pose:calibratedPose,progress:new PanProgress(angle),
+      targetSpeed:angle/duration,cue:new CueState(angle/duration),start:null};
     recent=[]; message(''); lockSettings(true); $('record-indicator').hidden=false;
+    $('elapsed').textContent='0.0';
+    updateGuide(0,angle,'steady');
     const activeRecorder=recorder, activeCapture=recording;
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
-    recorder.onstart=()=>{activeCapture.start=performance.now(); stopTimer=setTimeout(stopRecording,duration*1000);};
-    recorder.onerror=()=>{message('녹화가 중단되었습니다. 다시 촬영해 주세요.');stopRecording();};
+    recorder.onstart=()=>{
+      const now=performance.now();
+      activeCapture.start=now; activeCapture.lastSampleAt=now;
+      stopTimer=setInterval(()=>{
+        if (recording!==activeCapture) return;
+        const now=performance.now();
+        if (now-activeCapture.start>=maxCaptureSeconds*1000) stopRecording('time_limit');
+        else if (now-activeCapture.lastSampleAt>sensorTimeoutMs) stopRecording('sensor_lost');
+      },200);
+      if (activeCapture.pose!==screenPose()) stopRecording('orientation_changed');
+    };
+    recorder.onerror=()=>stopRecording('error');
     recorder.onstop=()=>{
       const r=activeCapture; if (recording===activeCapture) recording=null;
-      if (!r || r.start===null) return;
-      pending={blob:new Blob(chunks,{type:activeRecorder.mimeType}),metadata:{
+      clearInterval(stopTimer);
+      $('record-indicator').hidden=true; $('stop').disabled=false;
+      const duration=r.start===null ? 0 : Math.min(maxCaptureSeconds,((r.stopped ?? performance.now())-r.start)/1000);
+      const span=r.samples.length ? r.samples.at(-1).t-r.samples[0].t : 0;
+      const blob=new Blob(chunks,{type:activeRecorder.mimeType});
+      if (duration<.5 || r.samples.length<10 || span<.4 || !blob.size) {
+        lockSettings(false);
+        message('촬영 기록이 너무 짧습니다. 센서 보정 후 다시 촬영해 주세요.');
+        return;
+      }
+      pending={blob,metadata:{
         id:r.id,title:r.title,target_angle:r.target_angle,target_duration:r.target_duration,direction:r.direction,audio:r.audio,
-        calibration:r.calibration,samples:r.samples,duration:(r.stopped-r.start)/1000,
-        media_offset:(r.start-r.called)/1000,mime_type:activeRecorder.mimeType,
+        calibration:r.calibration,samples:r.samples,duration,
+        media_offset:Math.min(1,(r.start-r.called)/1000),mime_type:activeRecorder.mimeType,
+        orientation:r.orientation,completion_reason:r.completionReason ?? 'error',
       }};
       savePending();
     };
+    recording.called=performance.now();
     recorder.start(250);
+    if (portraitScreen.matches && window.innerWidth<650) $('viewfinder').scrollIntoView({block:'start'});
   } catch(error) {recording=null;lockSettings(false);$('record-indicator').hidden=true;message(error.message);}
   finally {busy=false; if(!recording)$('record').disabled=Boolean(pending) || !config;}
 };
-function stopRecording() {
+function stopRecording(reason = 'manual') {
   if (!recording || !recorder || recorder.state==='inactive') return;
-  clearTimeout(stopTimer); recording.stopped=performance.now();
+  clearInterval(stopTimer); recording.stopped=performance.now(); recording.completionReason=reason;
   recorder.stop(); $('record-indicator').hidden=true; $('stop').disabled=true;
 }
-$('stop').onclick=stopRecording;
-document.addEventListener('visibilitychange',()=>{if(document.hidden && recording)stopRecording();});
+$('stop').onclick=()=>stopRecording('manual');
+document.addEventListener('visibilitychange',()=>{if(document.hidden && recording)stopRecording('hidden');});
 
 async function savePending() {
   if (!pending) return;
@@ -201,12 +285,15 @@ async function resultPage(id) {
   if(location.hash!==`#/capture/${id}`)return;
   currentRecord=r;
   const a=r.analysis;
+  const stopNotes={target_reached:'목표 각도에 도달해 촬영을 마쳤습니다.',time_limit:'120초에 도달해 촬영을 마쳤습니다.',sensor_lost:'회전 센서가 멈춰 현재 영상을 저장했습니다.',orientation_changed:'휴대폰 방향이 바뀌어 현재 영상을 저장했습니다.',hidden:'촬영 화면을 벗어나 현재 영상을 저장했습니다.',error:'녹화가 멈추기 전까지의 영상을 저장했습니다.'};
   $('result-page').innerHTML=`<div class="page-title"><div><p class="eyebrow">TAKE RESULT</p><h1>${esc(r.title)}</h1><p class="subtle">${r.target_angle}° / ${r.target_duration}초 · ${r.direction==='right'?'오른쪽':'왼쪽'} · 안내음 ${r.audio?'ON':'OFF'} · ${esc(new Date(r.created).toLocaleString('ko-KR'))}</p></div><div class="result-heading-actions"><a href="#/" class="button primary">다시 촬영</a><a href="#/records" class="text-link">촬영 기록으로</a></div></div>
     <div class="metrics">${[['속도 오차 MAE',a.mae,'°/s'],['적정 속도 시간',a.in_band_percent,'%'],['누적 회전각',a.angle,'°'],['센서 관측 비율',a.coverage_percent,'%']].map(([name,value,unit])=>`<div class="metric-card"><span>${name}</span><strong>${fmt(value)}<small> ${unit}</small></strong></div>`).join('')}</div>
+    ${stopNotes[r.completion_reason]?`<p class="hint">${stopNotes[r.completion_reason]} 실제 촬영 ${fmt(r.duration)}초.</p>`:''}
     ${a.coverage_percent<95?`<div class="notice">센서 공백 ${a.gap_count}개 · 전체 ${fmt(r.duration)}초 중 ${fmt(a.observed_duration)}초를 분석했습니다.</div>`:''}
     <div class="result-grid"><div><video id="result-video" class="result-video" controls playsinline preload="metadata" src="/api/captures/${r.id}/video"></video>${chart(a.points,r.duration,'fit',a.target_speed,'회전 속도 · °/s','speed-chart')}${chart(a.points,r.duration,'angle',r.target_angle,'누적 회전각 · °','angle-chart')}${chart(a.points,r.duration,'acceleration',0,'속도 변화 · °/s²','acceleration-chart')}</div>
     <div><div class="card"><div class="card-heading"><h2>구간 다시 보기</h2><span class="small subtle">누르면 영상으로 이동</span></div><div class="segments">${a.segments.map(s=>`<button class="segment ${s.state}" data-time="${s.start}"><div><strong>${labels[s.state]}</strong><br><span>${fmt(s.start)}–${fmt(s.end)}초</span></div><span>${fmt(s.speed)} °/s ↗</span></button>`).join('') || '<p class="subtle small">분석할 연속 구간이 짧습니다.</p>'}</div></div>
-    <div class="card advice-box"><div class="card-heading"><h2>다음 촬영을 위한 조언</h2></div><div id="advice-content"><p class="subtle">기록한 속도와 구간을 바탕으로 촬영 조언을 받아보세요.</p></div><button id="request-advice" class="button secondary wide">촬영 조언 받기</button></div>
+    <div class="card advice-box"><div class="card-heading"><h2>다음 촬영을 위한 조언</h2></div><div id="advice-content" role="status"><p class="subtle">촬영한 구간의 조언을 정리하고 있습니다.</p></div><button id="request-advice" class="button secondary wide" hidden>조언 다시 받기</button></div>
+    <div class="card"><div class="card-heading"><h2>${fmt(r.target_duration,0)}초 보정 영상</h2><span class="badge">30fps MP4</span></div><div id="correction-content" role="status"><p class="subtle">회전 기록에 맞춰 영상 속도를 보정합니다.</p></div><button id="retry-correction" class="button secondary wide" hidden>영상 보정 다시 시도</button><a class="text-link" href="/api/captures/${r.id}/video?download=1">원본 영상 다운로드</a></div>
     ${a.methods?`<div class="card chart-card"><h2>속도 계산 비교</h2><table><thead><tr><th>방법</th><th>목표 대비 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.methods.map(m=>`<tr><td>${m.method==='difference'?'중앙차분':'최소제곱 0.5초'}</td><td>${fmt(m.mae)} °/s</td><td>${fmt(m.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">두 방법이 모두 계산된 ${fmt(a.methods[0].observed_duration)}초 구간에서 목표 속도와 비교합니다.</p></div>`:''}<div class="card chart-card"><h2>분석 창 비교</h2><table><thead><tr><th>창</th><th>분석 시간</th><th>속도 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.windows.map(w=>`<tr><td>${w.window}초</td><td>${fmt(w.observed_duration)}초</td><td>${fmt(w.mae)} °/s</td><td>${fmt(w.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">누적 각도에 직선을 맞춰 구한 속도입니다. 그래프는 0.5초 창을 사용합니다.</p></div></div></div>`;
   $('result-page').querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
   for(const id of ['speed-chart','angle-chart','acceleration-chart']) $(id).onclick=e=>{
@@ -218,17 +305,27 @@ async function resultPage(id) {
     $('result-page').querySelectorAll('.playhead').forEach(el=>{el.setAttribute('x1',x);el.setAttribute('x2',x);});
   };
   const adviceButton=$('request-advice'),adviceContent=$('advice-content');
-  const ownsAdvicePanel=()=>adviceContent.isConnected && currentRecord?.id===r.id && location.hash===`#/capture/${r.id}`;
-  adviceButton.onclick=async()=>{
-    adviceButton.disabled=true;adviceButton.textContent='조언을 정리하고 있습니다';
-    try {
-      const advice=await api(`/api/captures/${r.id}/advice`,{method:'POST'});
-      if(!ownsAdvicePanel())return;
-      adviceContent.innerHTML=`<span class="badge">${advice.source==='llm'?'AI 촬영 조언':'기록 기반 조언'}</span>`+advice.items.map(item=>`<p><button data-time="${item.start}">${fmt(item.start)}–${fmt(item.end)}초</button> · ${esc(item.text)}</p>`).join('');
-      adviceContent.querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
-    }catch(error){if(ownsAdvicePanel())message(error.message);}
-    finally{adviceButton.disabled=false;adviceButton.textContent='조언 다시 받기';}
+  const corrected=$('correction-content'),retryCorrection=$('retry-correction');
+  const ownsPanel=()=>adviceContent.isConnected && currentRecord?.id===r.id && location.hash===`#/capture/${r.id}`;
+  const showAdvice=advice=>{
+    adviceButton.hidden=advice.state!=='failed';
+    if(advice.state==='loading'){adviceContent.innerHTML='<p class="subtle">촬영한 구간의 조언을 정리하고 있습니다.</p>';return;}
+    if(advice.state==='failed'){adviceContent.textContent=advice.error;return;}
+    adviceContent.innerHTML=`<span class="badge">${advice.source==='llm'?'AI 촬영 조언':'기록 기반 조언'}</span>`+advice.items.map(item=>`<p><button data-time="${item.start}">${fmt(item.start)}–${fmt(item.end)}초</button> · ${esc(item.text)}</p>`).join('');
+    adviceContent.querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
   };
+  const showCorrection=job=>{
+    retryCorrection.hidden=job.state!=='failed';
+    if(job.state==='ready'){
+      const d=job.details;
+      const note=d.mode==='angle'?`측정된 ${fmt(d.observed_angle)}°의 회전 흐름을 ${fmt(d.duration)}초로 맞췄습니다.`:`촬영한 영상을 ${fmt(d.duration)}초로 맞췄습니다.`;
+      corrected.innerHTML=`<p>${note}</p><p class="hint">원본 ${fmt(r.duration)}초 → 보정 ${fmt(d.duration)}초 · 프레임 보간 적용</p><video class="result-video" controls playsinline preload="metadata" src="${esc(job.download_url)}?play=1"></video><a class="button primary wide" href="${esc(job.download_url)}" download>보정 영상 다운로드</a>`;
+    }else if(job.state==='failed'){corrected.textContent=job.error;}
+    else{corrected.innerHTML=`<p class="subtle">${job.state==='processing'?'영상 속도를 맞추고 중간 프레임을 생성하고 있습니다.':'영상 보정을 준비하고 있습니다.'}</p>`;}
+  };
+  const loadExtras=only=>startResultTasks(r.id,{request:api,onAdvice:showAdvice,onCorrection:showCorrection,isCurrent:ownsPanel,only});
+  adviceButton.onclick=()=>loadExtras('advice');retryCorrection.onclick=()=>loadExtras('correction');
+  void loadExtras();
 }
 
 async function route() {

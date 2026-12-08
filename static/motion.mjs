@@ -35,3 +35,37 @@ export function canCollect(recording, now) {
 export function canStart({busy, ready, pending, recording}) {
   return Boolean(ready && !busy && !pending && !recording);
 }
+
+export const sensorTimeoutMs = 1100;
+
+export function sampleTimestamp(eventTime, now, previousTime = -Infinity) {
+  // 이벤트 시각을 사용해 메인 스레드의 콜백 대기 시간을 적분에서 뺀다.
+  if (!Number.isFinite(eventTime) || eventTime < 0 || eventTime > now ||
+      now - eventTime > sensorTimeoutMs || eventTime <= previousTime) return null;
+  return eventTime;
+}
+
+export class PanProgress {
+  constructor(targetAngle) {
+    this.targetAngle = targetAngle;
+    this.angle = 0;
+    this.previous = null;
+    this.samples = 0;
+    this.firstTime = null;
+  }
+
+  update(time, speed) {
+    const previous = this.previous;
+    if (!Number.isFinite(time) || time < 0 || !Number.isFinite(speed) || (previous && time <= previous.time)) {
+      return {angle: this.angle, reached: false};
+    }
+    const dt = previous ? time - previous.time : 0;
+    if (previous && dt <= .25000001) this.angle += dt * (previous.speed + speed) / 2;
+    this.previous = {time, speed};
+    this.firstTime ??= time;
+    this.samples++;
+    const reached = this.samples >= 10 && time - this.firstTime >= .4 && time >= .5 &&
+      this.angle + 1e-8 >= this.targetAngle;
+    return {angle: this.angle, reached};
+  }
+}
