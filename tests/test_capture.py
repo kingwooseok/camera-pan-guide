@@ -50,6 +50,15 @@ def test_reverse_motion_does_not_become_positive_speed():
     assert result['mae'] == pytest.approx(30)
 
 
+def test_exact_tolerance_boundary_is_steady_after_line_fit():
+    payload = capture()
+    for sample in payload['samples']:
+        sample['alpha'] = 18
+    result = analyze(payload)
+    assert result['in_band_percent'] == pytest.approx(100)
+    assert all(s['state'] == 'steady' for s in result['segments'])
+
+
 def test_capture_survives_new_application_and_retry_is_idempotent(tmp_path):
     payload = capture()
     with TestClient(create_app(tmp_path)) as client:
