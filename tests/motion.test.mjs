@@ -21,6 +21,13 @@ test('저장 대기 영상이 있으면 다음 촬영을 막는다', () => {
   assert.equal(motion.canStart({busy:false,ready:true,pending:true,recording:false}), false);
   assert.equal(motion.canStart({busy:false,ready:true,pending:false,recording:false}), true);
 });
+test('빠름과 느림은 각자의 해제 경계를 넘어가면 적정으로 돌아온다', () => {
+  const cue=new CueState(15);
+  cue.update(19,0);
+  assert.deepEqual(cue.update(12.3,1), {state:'steady',play:false});
+  cue.update(11,2);
+  assert.deepEqual(cue.update(17.7,3), {state:'steady',play:false});
+});
 test('센서 null과 결측값을 0으로 바꾸지 않는다', () => {
   assert.equal(projectRate({alpha:null,beta:2,gamma:3}, {axis:[1,0,0],bias:[0,0,0]}, 'right'), null);
 });
