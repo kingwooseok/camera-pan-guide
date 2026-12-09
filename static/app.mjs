@@ -1,7 +1,7 @@
 import {projectRate, calibration, CueState, canCollect, canStart, PanProgress,
         sampleTimestamp, sensorTimeoutMs, extractLinearAcceleration} from './motion.mjs';
 
-import {startResultTasks, adviceViewModel} from './results.mjs';
+import {startResultTasks, adviceViewModel, playbackTime} from './results.mjs';
 
 const $ = id => document.getElementById(id);
 const labels = {slow:'조금 더 빠르게',steady:'적정 속도',fast:'조금 더 천천히',reverse:'회전 방향 확인'};
@@ -281,7 +281,7 @@ function chart(points, duration, key, targetValue, title, id) {
   return `<div class="card chart-card"><h2>${title}</h2><div class="chart-legend">${key==='fit'?'<span class="raw">누적 각도 차분</span><span>최소제곱 0.5초</span>':key==='acceleration'?'<span>속도의 중앙차분</span>':'<span>누적 회전각</span>'}<span class="target">${key==='acceleration'?'일정 속도':'목표'}</span></div><svg id="${id}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${title} 그래프. 선택한 시각부터 영상 재생"><line x1="${L}" x2="${W-R}" y1="${y(targetValue)}" y2="${y(targetValue)}" stroke="#b68c60" stroke-dasharray="4 5"/>${[0,.5,1].map(f=>`<line x1="${L}" x2="${W-R}" y1="${T+f*(H-T-B)}" y2="${T+f*(H-T-B)}" stroke="#ecece7"/><text x="${L-7}" y="${T+f*(H-T-B)+4}" text-anchor="end">${fmt(high-f*span,0)}</text>`).join('')}${key==='fit'?`<path d="${path(points.some(p=>Number.isFinite(p.difference))?'difference':'speed')}" stroke="#b7b7b0" stroke-width="1" fill="none"/>`:''}<path d="${path(key)}" stroke="#252525" stroke-width="2" fill="none"/><line class="playhead" x1="${L}" x2="${L}" y1="${T}" y2="${H-B}" stroke="#9f5338"/><text x="${L}" y="${H-5}">0초</text><text x="${W-R}" y="${H-5}" text-anchor="end">${fmt(duration)}초</text></svg></div>`;
 }
 
-function seek(t) {const video=$('result-video');video.currentTime=Math.max(0,t+currentRecord.media_offset);video.play().catch(()=>{});}
+function seek(t,source='sensor') {const video=$('result-video');video.currentTime=playbackTime(t,currentRecord.media_offset,source);video.play().catch(()=>{});}
 async function resultPage(id) {
   const r=await api(`/api/captures/${encodeURIComponent(id)}`);
   if(location.hash!==`#/capture/${id}`)return;
@@ -327,7 +327,7 @@ async function resultPage(id) {
       for(const frame of view.frames){
         const button=element('button','coaching-frame');button.type='button';
         const image=element('img','');image.src=frame.image;image.alt=`촬영 ${frame.label} 대표 장면`;
-        button.append(image,element('span','',`${frame.label} 보기`));button.onclick=()=>seek(frame.time);strip.append(button);
+        button.append(image,element('span','',`${frame.label} 보기`));button.onclick=()=>seek(frame.time,'video');strip.append(button);
       }
       adviceContent.append(strip);
     }

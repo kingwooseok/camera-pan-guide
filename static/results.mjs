@@ -1,3 +1,10 @@
+// 센서 구간에만 녹화 시작 차이를 적용한다. 대표 사진의 시각은 이미 영상 기준이다.
+export function playbackTime(time,mediaOffset=0,source='sensor') {
+  const at=Number.isFinite(time)?time:0;
+  const offset=source==='sensor' && Number.isFinite(mediaOffset)?mediaOffset:0;
+  return Math.max(0,at+offset);
+}
+
 // 조언은 동작 안내와 측정 근거를 나누고, 유효한 시각만 원본 재생에 쓴다.
 export function adviceViewModel(result) {
   const text=value=>typeof value==='string'?value.trim():'';
