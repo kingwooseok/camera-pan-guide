@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {startResultTasks, adviceViewModel} from '../static/results.mjs';
+import {startResultTasks, adviceViewModel, playbackTime} from '../static/results.mjs';
+
+test('대표 장면의 영상 시각에는 센서 보정값을 다시 더하지 않는다',()=>{
+  assert.equal(playbackTime(1.25,.25,'video'),1.25);
+  assert.equal(playbackTime(1.25,.25,'sensor'),1.5);
+  assert.equal(playbackTime(0,-.25,'sensor'),0);
+  assert.equal(playbackTime(1.25,undefined,'sensor'),1.25);
+});
 
 test('촬영 코치는 측정 근거와 다음 촬영 동작을 별도로 보여 준다',()=>{
   const view=adviceViewModel({source:'llm',items:[{
