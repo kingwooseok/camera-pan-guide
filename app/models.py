@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Finite = Annotated[float, Field(allow_inf_nan=False)]
+LinearAcceleration = Annotated[Finite, Field(ge=-200, le=200)]
 
 
 class StrictModel(BaseModel):
@@ -16,6 +17,8 @@ class Sample(StrictModel):
     alpha: Annotated[Finite, Field(ge=-2000, le=2000)]
     beta: Annotated[Finite, Field(ge=-2000, le=2000)]
     gamma: Annotated[Finite, Field(ge=-2000, le=2000)]
+    # 브라우저가 제공한 중력 제외 가속도(m/s²); 없는 축은 추정하지 않는다.
+    acceleration: tuple[LinearAcceleration, LinearAcceleration, LinearAcceleration] | None = None
 
 
 class Calibration(StrictModel):

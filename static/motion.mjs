@@ -4,6 +4,14 @@ export function projectRate(rate, config, direction) {
   return values.reduce((sum, value, i) => sum + (value - config.bias[i]) * config.axis[i], 0) * (direction === 'left' ? -1 : 1);
 }
 
+export function extractLinearAcceleration(event) {
+  // accelerationIncludingGravity는 자세에 따라 중력이 섞이므로 대체 값으로 쓰지 않는다.
+  const acceleration = event?.acceleration;
+  const values = [acceleration?.x, acceleration?.y, acceleration?.z];
+  return values.every(value => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 200)
+    ? values : null;
+}
+
 export function calibration(still, turn) {
   if (still.length < 15 || turn.length < 15) throw new Error('회전 센서 기록이 부족합니다. 휴대폰에서 다시 시도해 주세요.');
   const mean = rows => [0,1,2].map(i => rows.reduce((sum,r) => sum + r[i],0) / rows.length);
