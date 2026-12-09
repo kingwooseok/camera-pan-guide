@@ -173,3 +173,14 @@ def test_single_motion_spike_is_rejected_at_every_supported_sample_interval(dt):
     assert result['quality']['axis_available'] is True
     assert result['quality']['acceleration_available'] is True
     assert not {'off_axis', 'impact'} & {item['kind'] for item in result['findings']}
+
+
+@pytest.mark.parametrize('kind,metric', [('off_axis', 'rms_deg_s'), ('impact', 'rms_m_s2')])
+def test_motion_rms_integrates_squared_sample_values_before_taking_root(kind, metric):
+    record = take([15] * 21)
+    for index, sample in enumerate(record['samples']):
+        magnitude = 4 if index % 2 == 0 else 20
+        sample['gamma'] = magnitude
+        sample['acceleration'] = [magnitude, 0, 0]
+    result = build_coaching_evidence(record)
+    assert finding(result, kind)['metrics'][metric] == pytest.approx(math.sqrt((4 ** 2 + 20 ** 2) / 2))
