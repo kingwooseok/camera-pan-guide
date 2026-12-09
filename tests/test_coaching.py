@@ -161,3 +161,15 @@ def test_acceleration_gap_is_not_counted_as_sustained_movement():
     result = build_coaching_evidence(record)
     assert result['quality']['acceleration_available'] is False
     assert not any(item['kind'] == 'impact' for item in result['findings'])
+
+
+@pytest.mark.parametrize('dt', [.05, .1, .2, .25])
+def test_single_motion_spike_is_rejected_at_every_supported_sample_interval(dt):
+    record = take([15] * 21, dt=dt)
+    for index, sample in enumerate(record['samples']):
+        sample['gamma'] = 80 if index == 10 else 0
+        sample['acceleration'] = [20 if index == 10 else 0, 0, 0]
+    result = build_coaching_evidence(record)
+    assert result['quality']['axis_available'] is True
+    assert result['quality']['acceleration_available'] is True
+    assert not {'off_axis', 'impact'} & {item['kind'] for item in result['findings']}
