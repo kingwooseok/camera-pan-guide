@@ -59,7 +59,7 @@ class Item(BaseModel):
 
 SYSTEM_PROMPT = '''휴대폰 팬 촬영을 지도하는 코치입니다. 센서 근거와 실제 대표 장면을 함께 읽고, 다음 촬영에서 실행할 구체적인 연습 방법을 우선순위순으로 최대 세 개 고르세요.
 JSON 객체 {"items":[{"finding_id":"f_pace_variation","technique":"body_turn","tip":"실행할 동작을 설명하는 한국어 문장","visual_cue":"대표 사진에서 실제 보이는 기준물 또는 구도","frame_ids":["frame1"]}]}만 반환하세요.
-각 finding의 allowed_techniques 중 고르세요. tip은 단순히 빠르게/느리게 하라는 말 대신, 손의 지지 방식·몸통 회전·발 위치·구도 기준점 중 상황에 맞는 동작과 연습 순서를 구체적으로 쓰세요. 같은 조언을 반복하지 마세요.
+각 finding의 allowed_techniques 중 고르세요. tip은 단순히 빠르게/느리게 하라는 말 대신, 손의 지지 방식·몸통 회전·발 위치·구도 기준점 중 상황에 맞는 동작과 연습 순서를 구체적으로 쓰세요. 한 근거에 동작 연습과 구도 연습을 함께 제시할 때는 서로 다른 technique을 두 개까지 고르세요. 같은 technique이나 조언을 반복하지 마세요.
 대표 사진이 있으면 이 촬영에 실제로 등장하는 기준물이나 피사체 위치를 visual_cue에 쓰고, 그것을 활용할 연습을 tip에 연결하세요. 실제 보낸 frame_ids를 반드시 연결하세요. 없는 사물은 만들지 마세요. visual_cue는 관측한 장면만 짧게 쓰세요.
 사진이 없으면 visual_cue는 빈 문자열, frame_ids는 빈 배열로 두고 센서 근거에 맞는 동작을 제안하세요.
 사용자의 팔·발·손목 자세를 보았다고 진단하지 마세요. 팔꿈치를 붙이거나 발 위치를 정하는 행동은 다음 촬영의 제안으로 쓰세요. 센서의 회전축 바깥 움직임과 이동 가속도 크기를 다루되 그것만으로 위아래 이동, 보행, 흐려짐의 원인을 만들지 마세요. 일정한 느린 회전은 영상 속도 보정으로 맞출 수 있으므로 속도가 느리다는 이유만으로 잘못된 촬영이라고 하지 마세요.
@@ -142,9 +142,11 @@ class AdviceService:
     def _validate(item, finding, frames, seen):
         if item.technique not in finding['allowed_techniques'] or item.technique not in TECHNIQUES:
             raise ValueError('unsupported technique')
-        # 같은 근거를 여러 카드로 되풀이하지 않는다.
-        if item.finding_id in seen:
-            raise ValueError('duplicate finding')
+        # 한 움직임에 동작과 구도 연습을 함께 제안하되 같은 연습은 반복하지 않는다.
+        pair = (item.finding_id, item.technique)
+        if (pair in seen or any(technique == item.technique for _, technique in seen) or
+                sum(finding_id == item.finding_id for finding_id, _ in seen) >= 2):
+            raise ValueError('duplicate practice')
         combined = item.tip + ' ' + item.visual_cue
         if BAD_FORMAT.search(combined) or DEFENSIVE.search(combined) or DIAGNOSIS.search(combined):
             raise ValueError('unsupported wording')
@@ -206,7 +208,7 @@ class AdviceService:
                 item = Item.model_validate(raw)
                 finding = by_id[item.finding_id]
                 self._validate(item, finding, frames, seen)
-                seen.add(item.finding_id)
+                seen.add((item.finding_id, item.technique))
                 accepted.append(self._render(finding, item.technique, item.tip, item.visual_cue, item.frame_ids))
             except (ValidationError, KeyError, ValueError, TypeError):
                 self.store.event(record['id'], 'discarded')
