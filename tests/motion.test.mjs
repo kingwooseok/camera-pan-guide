@@ -102,3 +102,16 @@ test('중복되거나 역순이거나 너무 늦게 도착한 센서 이벤트�
   assert.equal(motion.sampleTimestamp(1100, 1050), null);
   assert.equal(motion.sampleTimestamp(undefined, 1050), null);
 });
+
+test('중력을 제외한 가속도 세 축을 그대로 기록한다', () => {
+  assert.deepEqual(motion.extractLinearAcceleration({acceleration:{x:.4,y:-1.2,z:0}}), [.4,-1.2,0]);
+  assert.deepEqual(motion.extractLinearAcceleration({acceleration:{x:0,y:0,z:0}}), [0,0,0]);
+});
+
+test('가속도 결측을 중력 포함 값이나 영으로 대체하지 않는다', () => {
+  for (const acceleration of [undefined, null, {x:null,y:1,z:2}, {x:1,y:2},
+    {x:NaN,y:0,z:0}, {x:Infinity,y:0,z:0}, {x:'1',y:0,z:0}, {x:201,y:0,z:0}]) {
+    assert.equal(motion.extractLinearAcceleration({acceleration,accelerationIncludingGravity:{x:0,y:0,z:9.81}}), null);
+  }
+  assert.equal(motion.extractLinearAcceleration({}), null);
+});

@@ -1,7 +1,7 @@
 import {projectRate, calibration, CueState, canCollect, canStart, PanProgress,
-        sampleTimestamp, sensorTimeoutMs} from './motion.mjs';
+        sampleTimestamp, sensorTimeoutMs, extractLinearAcceleration} from './motion.mjs';
 
-import {startResultTasks} from './results.mjs';
+import {startResultTasks, adviceViewModel, playbackTime} from './results.mjs';
 
 const $ = id => document.getElementById(id);
 const labels = {slow:'조금 더 빠르게',steady:'적정 속도',fast:'조금 더 천천히',reverse:'회전 방향 확인'};
@@ -83,7 +83,9 @@ window.addEventListener('devicemotion', event => {
       stopRecording('time_limit');
       return;
     }
-    recording.samples.push({t,alpha:r.alpha,beta:r.beta,gamma:r.gamma});
+    const acceleration=extractLinearAcceleration(event);
+    recording.samples.push({t,alpha:r.alpha,beta:r.beta,gamma:r.gamma,
+      ...(acceleration ? {acceleration} : {})});
     recording.lastSampleAt=at;
     const {angle,reached}=recording.progress.update(t,speed);
     const cue=recording.cue.update(average,t);
@@ -279,7 +281,7 @@ function chart(points, duration, key, targetValue, title, id) {
   return `<div class="card chart-card"><h2>${title}</h2><div class="chart-legend">${key==='fit'?'<span class="raw">누적 각도 차분</span><span>최소제곱 0.5초</span>':key==='acceleration'?'<span>속도의 중앙차분</span>':'<span>누적 회전각</span>'}<span class="target">${key==='acceleration'?'일정 속도':'목표'}</span></div><svg id="${id}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${title} 그래프. 선택한 시각부터 영상 재생"><line x1="${L}" x2="${W-R}" y1="${y(targetValue)}" y2="${y(targetValue)}" stroke="#b68c60" stroke-dasharray="4 5"/>${[0,.5,1].map(f=>`<line x1="${L}" x2="${W-R}" y1="${T+f*(H-T-B)}" y2="${T+f*(H-T-B)}" stroke="#ecece7"/><text x="${L-7}" y="${T+f*(H-T-B)+4}" text-anchor="end">${fmt(high-f*span,0)}</text>`).join('')}${key==='fit'?`<path d="${path(points.some(p=>Number.isFinite(p.difference))?'difference':'speed')}" stroke="#b7b7b0" stroke-width="1" fill="none"/>`:''}<path d="${path(key)}" stroke="#252525" stroke-width="2" fill="none"/><line class="playhead" x1="${L}" x2="${L}" y1="${T}" y2="${H-B}" stroke="#9f5338"/><text x="${L}" y="${H-5}">0초</text><text x="${W-R}" y="${H-5}" text-anchor="end">${fmt(duration)}초</text></svg></div>`;
 }
 
-function seek(t) {const video=$('result-video');video.currentTime=Math.max(0,t+currentRecord.media_offset);video.play().catch(()=>{});}
+function seek(t,source='sensor') {const video=$('result-video');video.currentTime=playbackTime(t,currentRecord.media_offset,source);video.play().catch(()=>{});}
 async function resultPage(id) {
   const r=await api(`/api/captures/${encodeURIComponent(id)}`);
   if(location.hash!==`#/capture/${id}`)return;
@@ -291,7 +293,7 @@ async function resultPage(id) {
     ${stopNotes[r.completion_reason]?`<p class="hint">${stopNotes[r.completion_reason]} 실제 촬영 ${fmt(r.duration)}초.</p>`:''}
     ${a.coverage_percent<95?`<div class="notice">센서 공백 ${a.gap_count}개 · 전체 ${fmt(r.duration)}초 중 ${fmt(a.observed_duration)}초를 분석했습니다.</div>`:''}
     <div class="result-grid"><div class="result-original"><video id="result-video" class="result-video" controls playsinline preload="metadata" src="/api/captures/${r.id}/video"></video>${chart(a.points,r.duration,'fit',a.target_speed,'회전 속도 · °/s','speed-chart')}${chart(a.points,r.duration,'angle',r.target_angle,'누적 회전각 · °','angle-chart')}${chart(a.points,r.duration,'acceleration',0,'속도 변화 · °/s²','acceleration-chart')}</div>
-    <div class="result-details"><div class="card advice-box"><div class="card-heading"><h2>다음 촬영을 위한 조언</h2></div><div id="advice-content" role="status"><p class="subtle">촬영한 구간의 조언을 정리하고 있습니다.</p></div><button id="request-advice" class="button secondary wide" hidden>조언 다시 받기</button></div>
+    <div class="result-details"><div class="card advice-box"><div class="card-heading"><h2>다음 촬영은 이렇게 해보세요</h2></div><div id="advice-content" role="status"><p class="subtle">다음 촬영에 도움이 될 동작을 정리하고 있습니다.</p></div><button id="request-advice" class="button secondary wide" hidden>조언 다시 받기</button></div>
     <div class="card correction-card"><div class="card-heading"><h2>${fmt(r.target_duration,0)}초 보정 영상</h2><span class="badge">30fps MP4</span></div><div id="correction-content" role="status"><p class="subtle">회전 기록에 맞춰 영상 속도를 보정합니다.</p></div><button id="retry-correction" class="button secondary wide" hidden>영상 보정 다시 시도</button><a class="text-link" href="/api/captures/${r.id}/video?download=1">원본 영상 다운로드</a></div>
     <div class="card segment-card"><div class="card-heading"><h2>구간 다시 보기</h2><span class="small subtle">누르면 영상으로 이동</span></div><div class="segments">${a.segments.map(s=>`<button class="segment ${s.state}" data-time="${s.start}"><div><strong>${labels[s.state]}</strong><br><span>${fmt(s.start)}–${fmt(s.end)}초</span></div><span>${fmt(s.speed)} °/s ↗</span></button>`).join('') || '<p class="subtle small">분석할 연속 구간이 짧습니다.</p>'}</div></div>
     ${a.methods?`<div class="card chart-card"><h2>속도 계산 비교</h2><table><thead><tr><th>방법</th><th>목표 대비 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.methods.map(m=>`<tr><td>${m.method==='difference'?'중앙차분':'최소제곱 0.5초'}</td><td>${fmt(m.mae)} °/s</td><td>${fmt(m.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">두 방법이 모두 계산된 ${fmt(a.methods[0].observed_duration)}초 구간에서 목표 속도와 비교합니다.</p></div>`:''}<div class="card chart-card"><h2>분석 창 비교</h2><table><thead><tr><th>창</th><th>분석 시간</th><th>속도 MAE</th><th>적정 시간</th></tr></thead><tbody>${a.windows.map(w=>`<tr><td>${w.window}초</td><td>${fmt(w.observed_duration)}초</td><td>${fmt(w.mae)} °/s</td><td>${fmt(w.in_band_percent)}%</td></tr>`).join('')}</tbody></table><p class="hint">누적 각도에 직선을 맞춰 구한 속도입니다. 그래프는 0.5초 창을 사용합니다.</p></div></div></div>`;
@@ -309,10 +311,41 @@ async function resultPage(id) {
   const ownsPanel=()=>adviceContent.isConnected && currentRecord?.id===r.id && location.hash===`#/capture/${r.id}`;
   const showAdvice=advice=>{
     adviceButton.hidden=advice.state!=='failed';
-    if(advice.state==='loading'){adviceContent.innerHTML='<p class="subtle">촬영한 구간의 조언을 정리하고 있습니다.</p>';return;}
+    if(advice.state==='loading'){adviceContent.textContent='다음 촬영에 도움이 될 동작을 정리하고 있습니다.';return;}
     if(advice.state==='failed'){adviceContent.textContent=advice.error;return;}
-    adviceContent.innerHTML=`<span class="badge">${advice.source==='llm'?'AI 촬영 조언':'기록 기반 조언'}</span>`+advice.items.map(item=>`<p><button data-time="${item.start}">${fmt(item.start)}–${fmt(item.end)}초</button> · ${esc(item.text)}</p>`).join('');
-    adviceContent.querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(Number(el.dataset.time)));
+    const view=adviceViewModel(advice);
+    const element=(tag,className,text)=>{
+      const node=document.createElement(tag);node.className=className;
+      if(text)node.textContent=text;
+      return node;
+    };
+    adviceContent.replaceChildren();
+    if(!view.items.length){adviceContent.append(element('p','subtle',view.emptyMessage));return;}
+    adviceContent.append(element('span','badge',view.label),element('p','coaching-context',view.context));
+    if(view.frames.length){
+      const strip=element('div','coaching-frames');
+      for(const frame of view.frames){
+        const button=element('button','coaching-frame');button.type='button';
+        const image=element('img','');image.src=frame.image;image.alt=`촬영 ${frame.label} 대표 장면`;
+        button.append(image,element('span','',`${frame.label} 보기`));button.onclick=()=>seek(frame.time,'video');strip.append(button);
+      }
+      adviceContent.append(strip);
+    }
+    const list=element('ol','coaching-list');
+    for(const item of view.items){
+      const card=element('li','coaching-item');
+      card.append(element('h3','coaching-title',item.title),element('p','coaching-instruction',item.instruction));
+      if(item.reason)card.append(element('p','coaching-reason',item.reason));
+      if(item.observation || item.range){
+        const evidence=element('div','coaching-evidence');
+        if(item.observation)evidence.append(element('p','',item.observation));
+        if(item.range){const button=element('button','coaching-time',item.range.label);button.type='button';button.onclick=()=>seek(item.range.start);evidence.append(button);}
+        card.append(evidence);
+      }
+      if(item.visualCue)card.append(element('p','coaching-scene',`장면 참고 · ${item.visualCue}`));
+      list.append(card);
+    }
+    adviceContent.append(list);
   };
   const showCorrection=job=>{
     retryCorrection.hidden=job.state!=='failed';

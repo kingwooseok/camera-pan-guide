@@ -135,7 +135,7 @@ def create_app(data_dir=None):
         except ValidationError:
             raise HTTPException(422, '촬영 설정과 센서 기록을 확인해 주세요. 보정 후 다시 촬영할 수 있습니다.')
         capture_id = str(record.id)
-        payload = record.model_dump(mode='json')
+        payload = record.model_dump(mode='json', exclude_none=True)
         # 이전 브라우저가 이미 저장한 업로드를 재시도할 때도 같은 해시를 사용한다.
         canonical_payload = {k: v for k, v in payload.items()
                              if k not in {'orientation', 'completion_reason'} or k in record.model_fields_set}
