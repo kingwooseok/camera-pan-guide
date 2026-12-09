@@ -66,14 +66,18 @@ def _windows(intervals):
 
 def _runs(intervals, predicate):
     runs = []
-    for start, end, value in intervals:
-        if not predicate(value):
+    for interval in intervals:
+        start, end, va = interval[:3]
+        vb = interval[3] if len(interval) == 4 else va
+        # 움직임의 지속은 양 끝 표본이 뒷받침하는 구간만 센다.
+        if not predicate(va) or not predicate(vb):
             continue
+        energy = (va * va + vb * vb) / 2 * (end - start)
         if runs and abs(runs[-1]['end'] - start) < 1e-7:
             runs[-1]['end'] = end
-            runs[-1]['energy'] += value * value * (end - start)
+            runs[-1]['energy'] += energy
         else:
-            runs.append({'start': start, 'end': end, 'energy': value * value * (end - start)})
+            runs.append({'start': start, 'end': end, 'energy': energy})
     return runs
 
 
@@ -112,12 +116,13 @@ def _motion_intervals(record):
         for measure, collection in ((perpendicular, off_axis), (acceleration, linear)):
             va, vb = measure(a), measure(b)
             if va is not None and vb is not None:
-                collection.append((start, end, (va + vb) / 2))
+                # 원래 두 표본을 보존해 단발성 튐과 지속 움직임을 나눈다.
+                collection.append((start, end, va, vb))
     return off_axis, linear, observed, gaps
 
 
 def _duration(intervals):
-    return sum(end - start for start, end, _ in intervals)
+    return sum(interval[1] - interval[0] for interval in intervals)
 
 
 def build_coaching_evidence(record):
