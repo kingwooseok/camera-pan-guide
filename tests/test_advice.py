@@ -150,3 +150,24 @@ def test_http_request_contains_images_and_structured_context_without_title(tmp_p
 def test_duplicate_evidence_and_extra_output_fields_are_discarded(tmp_path):
     result = run(tmp_path, [valid(), valid(), valid() | {'diagnosis': 'invented'}])
     assert len(result['items']) == 1 and Store(tmp_path).counters()['discarded'] == 2
+
+
+def test_one_motion_finding_can_have_complementary_scene_practices(tmp_path):
+    body = vision() | {'technique': 'body_turn',
+                       'tip': '문틀을 화면 끝의 기준으로 잡고 팔꿈치를 몸통 가까이 둔 채 상체를 돌려 보세요.'}
+    ending = vision() | {'technique': 'end_composition',
+                         'tip': '마지막 문틀이 화면 가장자리에 들어오는 구도를 먼저 잡고 시작 위치로 돌아와 연습해 보세요.'}
+    result = run(tmp_path, [body, ending], loader=frames)
+    assert result['source'] == 'llm' and result['mode'] == 'vision'
+    assert [item['technique'] for item in result['items']] == ['body_turn', 'end_composition']
+    assert Store(tmp_path).counters()['discarded'] == 0
+
+
+def test_same_scene_finding_keeps_two_distinct_practices_and_discards_repetition(tmp_path):
+    body = vision() | {'technique': 'body_turn',
+                       'tip': '문틀을 화면 끝의 기준으로 잡고 팔꿈치를 몸통 가까이 둔 채 상체를 돌려 보세요.'}
+    ending = vision() | {'technique': 'end_composition',
+                         'tip': '마지막 문틀이 화면 가장자리에 들어오는 구도를 먼저 잡고 시작 위치로 돌아와 연습해 보세요.'}
+    result = run(tmp_path, [body, ending, body, vision()], loader=frames)
+    assert len(result['items']) == 2
+    assert Store(tmp_path).counters()['discarded'] == 2
