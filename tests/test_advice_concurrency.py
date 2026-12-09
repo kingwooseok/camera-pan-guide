@@ -7,8 +7,9 @@ from test_capture import authorized_app, capture, upload
 
 
 def keep_pace(payload):
-    return json.dumps({'items': [{'segment_id': payload['segments'][0]['id'],
-                                  'action': 'keep_pace', 'tip': '지금의 속도를 유지해 보세요.'}]})
+    finding = payload['findings'][0]
+    return json.dumps({'items': [{'finding_id': finding['id'], 'technique': 'keep_setup',
+                                  'tip': '지금의 손 위치와 회전 동작을 유지하고 같은 시작 구도에서 다시 촬영해 보세요.'}]})
 
 
 def test_separate_captures_request_advice_concurrently(tmp_path, monkeypatch):
